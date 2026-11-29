@@ -39,3 +39,9 @@ docker compose -p voice-studio --env-file runtime-domain.env \
 ## 备份和回滚
 
 发布前用 SQLite 在线备份接口备份 `access.sqlite`，运行 `PRAGMA integrity_check`，并保护该备份和旧发行目录配置。仅关闭统一登录时，用新镜像和基础 Compose 启动，省略统一登录覆盖文件。回退整个应用时，从旧发行目录用原环境和镜像重建原 `voice-studio` 项目中的 `app`，保持所挂载的数据目录。账号库的新增 OIDC 表与旧版本兼容。只在数据损坏时按事故处理步骤恢复 SQLite 备份，以保留切换后产生的数据。
+
+## 生产验收记录
+
+2026-11-29 发布 `voice-studio-nas:oidc-30977e4`，保留旧镜像 `voice-studio-nas:studio-be07df77d5bf`。切换前生成并校验在线备份 `/volume1/docker/voice-studio/data/backups/pre-oidc.JLVjDv/access.sqlite`。在隔离容器中确认生产新镜像的 issuer、回调和 PKCE，随后用旧镜像读取经过迁移的备份副本。切换后对照生产账号、角色、审计、声音和任务历史表，发布前的记录均保留，SQLite 完整性及外键检查通过。
+
+用两个独立浏览器会话验证密码登录、Keycloak 回调、授权与绑定、历史及附件访问和解绑。绑定前，同名 Keycloak 身份仍被拒绝。真实用户仍使用原权限和账号 ID。测试身份及测试任务已从两端清理，当前无正式用户绑定。
