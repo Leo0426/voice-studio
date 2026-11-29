@@ -95,6 +95,11 @@ export function createAccessStore({ filename = accountDatabase(), now = Date.now
         id TEXT PRIMARY KEY, username TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
         salt BLOB NOT NULL, pass_hash BLOB NOT NULL, active INTEGER NOT NULL CHECK (active IN (0,1))
       );
+      CREATE TABLE IF NOT EXISTS studio_voices (
+        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        id TEXT NOT NULL, name TEXT NOT NULL, prompt TEXT NOT NULL,
+        PRIMARY KEY(owner_id, id)
+      );
       CREATE TABLE IF NOT EXISTS roles (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, builtin INTEGER NOT NULL
       );
@@ -517,6 +522,17 @@ export function createAccessStore({ filename = accountDatabase(), now = Date.now
 
   return {
     ...createPersonalTasks({ db, now, transaction, readSnapshot, requirePermissions }),
+    studioVoices(token) {
+      return readSnapshot(() => {
+        const { user, permissions } = requirePermissions(token);
+        if (!permissions.includes('voices.manage') && !permissions.includes('tts.openai')) return [];
+        return statement('SELECT id,name,prompt FROM studio_voices WHERE owner_id=? ORDER BY rowid').all(user.id);
+      });
+    },
+    saveStudioVoice(ownerId, voice) {
+      statement('INSERT INTO studio_voices(owner_id,id,name,prompt) SELECT id,?,?,? FROM users WHERE id=? ON CONFLICT(owner_id,id) DO UPDATE SET name=excluded.name,prompt=excluded.prompt')
+        .run(voice.id, voice.name, voice.prompt, ownerId);
+    },
     status, requirePermissions, beginOperation, bootstrap, login, logout, changePassword, listUsers, createUser, updateUser, deleteUser,
     listRoles, ownRoles, createRole, updateRole, deleteRole, listAudit, close: () => db.close(),
   };

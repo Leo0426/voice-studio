@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { rmSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { studioRequest } from './backend/studio-routes.mjs';
+import { createLiveStudio } from './backend/live-studio.mjs';
 import { createSpeechBridge } from './backend/speech.mjs';
 import { createOpenAISpeech, openaiAudioTypes, openaiUploadLimit, outputTypes } from './backend/openai.mjs';
 import { createAccessStore } from './backend/access.mjs';
@@ -64,9 +66,9 @@ async function readBody(req, limit, limitMessage) {
   return Buffer.concat(chunks, bytes);
 }
 
-async function readObject(req) {
+async function readObject(req, limit = 64 * 1024) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') fail(415, '请使用 JSON 提交请求。');
-  const bytes = await readBody(req, 64 * 1024, '请求内容过长。');
+  const bytes = await readBody(req, limit, '请求内容过长。');
   try {
     const obj = JSON.parse(bytes.toString('utf8'));
     if (obj && typeof obj === 'object' && !Array.isArray(obj)) return obj;
@@ -129,7 +131,7 @@ const operations = new Map(Object.entries({
   '/api/openai/voice-consents': 'voices.manage',
 }));
 
-export function createWorkspaceServer({ speech = createSpeechBridge(), openai = createOpenAISpeech(),
+export function createWorkspaceServer({ speech = createSpeechBridge(), openai = createOpenAISpeech(), live = createLiveStudio(),
   database = accountDatabase(), access, setupCode,
   desktop = process.env.VOICE_STUDIO_DESKTOP_CHILD === '1', origin = process.env.VOICE_STUDIO_ORIGIN } = {}) {
   const deployed = origin ? new URL(origin) : null;
@@ -172,6 +174,11 @@ export function createWorkspaceServer({ speech = createSpeechBridge(), openai = 
           fail(409, '当前账号已切换，请刷新后重新操作。');
         }
         if (path === '/api/health' && req.method === 'GET') return json(res, { app: 'voice-studio' });
+        if (path.startsWith('/api/studio/')) {
+          const result = await studioRequest({ path, url, req, res, signal: disconnect.signal, access, token, openai, live, readMultipart, readObject });
+          if (!res.headersSent && !res.destroyed) json(res, result);
+          return;
+        }
         if (path === '/api/history' || path.startsWith('/api/history/')) {
           const result = await historyRequest({ path, url, req, res, access, token, desktop, readBody });
           if (!res.writableEnded) json(res, result);
@@ -242,11 +249,14 @@ export function createWorkspaceServer({ speech = createSpeechBridge(), openai = 
         const cloud = permissions.some(id => ['tts.openai', 'stt.openai', 'voices.manage', 'keys.manage'].includes(id));
         const [device, api] = await Promise.all([local ? speech.config(disconnect.signal) : {}, cloud ? openai.config() : {}]);
         const { keySource, ...catalog } = api;
+        const designedVoices = cloud ? access.studioVoices(token) : [];
         return json(res, {
           ...(deployed && { cloudOnly: true }),
           qwen: local && permissions.includes('tts.local') ? device.qwen : { available: false },
           transcription: local && permissions.includes('stt.local') ? device.transcription : { available: false },
-          openai: { available: false, ...catalog, ...(permissions.includes('keys.manage') && { keySource }) },
+          openai: { available: false, ...catalog,
+            ...(designedVoices.length > 0 && { designedVoices }),
+            ...(permissions.includes('keys.manage') && { keySource }) },
         });
       }
       const file = path === '/' ? 'index.html' : path.slice(1);

@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const build = fileURLToPath(new URL('../../.xcbuild/Build/Products/Release/QwenTTSBridge', import.meta.url));
-const installed = '/Applications/Voice Studio.app/Contents/MacOS/QwenTTSBridge';
+const build = fileURLToPath(new URL('../../.xcbuild/Build/Products/Release/VoiceStudioBridge', import.meta.url));
+const installed = '/Applications/Voice Studio.app/Contents/MacOS/VoiceStudioBridge';
+const legacyInstalled = '/Applications/Voice Studio.app/Contents/MacOS/QwenTTSBridge';
 const setupHint = '请在 Apple Silicon Mac 上构建本项目，或把 Voice Studio 安装到「应用程序」。';
 
 function problem(status, message) {
@@ -14,7 +15,7 @@ function problem(status, message) {
 }
 
 async function findBridge(executable) {
-  for (const path of executable ? [executable] : [build, installed]) {
+  for (const path of executable ? [executable] : [build, installed, legacyInstalled]) {
     try {
       await access(path, constants.X_OK);
       return path;
@@ -56,7 +57,7 @@ async function status(file, command, fallback, signal) {
   }
 }
 
-export function createSpeechBridge({ executable = process.env.QWEN_BRIDGE } = {}) {
+export function createSpeechBridge({ executable = process.env.VOICE_STUDIO_BRIDGE ?? process.env.QWEN_BRIDGE } = {}) {
   const active = new Set();
 
   async function config(signal) {

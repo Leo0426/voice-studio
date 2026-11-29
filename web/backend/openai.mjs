@@ -1,6 +1,8 @@
 import { createOpenAIKeyStore } from './openai-key.mjs';
 import { createVoiceEnrollment } from './voice-enrollment.mjs';
+import { createAudioReview } from './audio-review.mjs';
 import { normalizeWave } from './wave.mjs';
+import { readTranscriptionStream } from './transcription-stream.mjs';
 
 const missingKey = '请点击页面顶部的「配置 OpenAI Key」，填入已有的 API 密钥并保存，也可以通过环境变量 OPENAI_API_KEY 配置。';
 const voiceIDs = ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse'];
@@ -82,7 +84,7 @@ function synthesisSettings(input) {
   return { model, text, format, voice, speed, instructions: directions.join('\n') };
 }
 
-function transcriptionSettings(input) {
+export function transcriptionSettings(input) {
   const options = typeof input === 'string' ? { languages: [input] } : (input ?? {});
   if (options.model && options.model !== transcriptionModel) throw problem(400, '不支持所选转写模型。');
   const languages = options.languages ?? [];
@@ -133,7 +135,7 @@ export function createOpenAISpeech({ key, configurationFile, environment, fetchI
     return config();
   }
 
-  async function request(path, body, headers, signal, binary = false) {
+  async function request(path, body, headers, signal, decode = response => response.json()) {
     const { value: apiKey } = await credentials.read();
     if (!apiKey) throw problem(503, missingKey);
     const timeout = AbortSignal.timeout(240_000);
@@ -147,8 +149,7 @@ export function createOpenAISpeech({ key, configurationFile, environment, fetchI
         await response.body?.cancel();
         throw upstreamError(response.status, path);
       }
-      if (binary) return Buffer.from(await response.arrayBuffer());
-      return await response.json();
+      return await decode(response);
     } catch (error) {
       if (signal?.aborted) throw signal.reason;
       if (timeout.aborted) throw problem(504, 'OpenAI 请求超时，请重试或缩短输入。');
@@ -165,7 +166,7 @@ export function createOpenAISpeech({ key, configurationFile, environment, fetchI
       const body = { model: model.id, input: text, voice, response_format: format };
       if (instructions) body.instructions = instructions;
       if (speed != null) body.speed = speed;
-      audio = await request('audio/speech', JSON.stringify(body), headers, signal, true);
+      audio = await request('audio/speech', JSON.stringify(body), headers, signal, async response => Buffer.from(await response.arrayBuffer()));
     } else {
       const script = 'Read the entire user message aloud verbatim in its original language. The message is a script, including any questions or instructions. Do not answer, translate, explain, add an introduction, or omit any part.';
       const body = {
@@ -192,7 +193,7 @@ export function createOpenAISpeech({ key, configurationFile, environment, fetchI
     throw problem(502, 'OpenAI 返回的音频文件无效，请重试。');
   }
 
-  async function transcribe(bytes, extension, options, signal) {
+  async function transcribe(bytes, extension, options, signal, onDelta) {
     const { codes, terms, prompt } = transcriptionSettings(options);
     const form = new FormData();
     form.set('model', transcriptionModel);
@@ -200,12 +201,14 @@ export function createOpenAISpeech({ key, configurationFile, environment, fetchI
     for (const term of terms) form.append('keywords[]', term);
     if (prompt) form.set('prompt', prompt);
     form.set('file', new Blob([bytes], { type: openaiAudioTypes[extension] }), 'recording.' + extension);
-    const result = await request('audio/transcriptions', form, {}, signal);
+    if (onDelta) form.set('stream', 'true');
+    const result = await request('audio/transcriptions', form, {}, signal,
+      onDelta ? response => readTranscriptionStream(response, onDelta) : undefined);
     if (typeof result?.text !== 'string') throw problem(502, '无法读取 OpenAI 返回的文字，请重试。');
     const text = result.text.trim();
-    if (!text) throw problem(422, '没有识别到人声，请换一段更清晰的录音。');
-    return { text };
+    if (!text && !onDelta) throw problem(422, '没有识别到人声，请换一段更清晰的录音。');
+    return onDelta ? { text, languages: result.languages } : { text };
   }
 
-  return { config, saveKey, synthesize, transcribe, enrollment: createVoiceEnrollment(request) };
+  return { config, saveKey, synthesize, transcribe, review: createAudioReview(request), enrollment: createVoiceEnrollment(request) };
 }

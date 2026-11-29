@@ -5,6 +5,8 @@ services:
       context: ../..
       dockerfile: deploy/nas/Dockerfile
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:14003:4317"
     environment:
       PORT: "4317"
       VOICE_STUDIO_ORIGIN: ${VOICE_STUDIO_ORIGIN:?Set the browser-facing HTTPS origin}
@@ -17,25 +19,4 @@ services:
       interval: 15s
       timeout: 3s
       retries: 4
-    security_opt: [no-new-privileges:true]
-
-  frpc:
-    image: fatedier/frpc:v0.67.0
-    command: ["-c", "/etc/voice-studio/frpc.toml"]
-    restart: unless-stopped
-    depends_on:
-      app:
-        condition: service_healthy
-    environment:
-      FRP_SERVER_ADDR: ${FRP_SERVER_ADDR:?Set the frps address}
-      FRP_SERVER_PORT: ${FRP_SERVER_PORT:-7000}
-      FRP_REMOTE_PORT: ${FRP_REMOTE_PORT:-14003}
-    volumes:
-      - ./frpc.toml:/etc/voice-studio/frpc.toml:ro
-      - type: bind
-        source: ${FRP_TOKEN_FILE:?Set the path to the frp token file}
-        target: /etc/voice-studio/frp-token
-        read_only: true
-        bind:
-          create_host_path: false
     security_opt: [no-new-privileges:true]

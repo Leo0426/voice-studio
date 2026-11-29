@@ -31,6 +31,10 @@ export function conversionReturn(value) {
   try {
     const url = new URL(value || '/', location.origin);
     if (url.origin !== location.origin) return '/';
+    if (url.pathname === '/studio.html') {
+      const tab = ['#dubbing', '#review', '#transcript', '#live'].includes(url.hash) ? url.hash : '';
+      return '/studio.html' + tab;
+    }
     if (url.pathname === '/history.html') return '/history.html';
     if (!['/', '/index.html'].includes(url.pathname)) return '/';
     const query = url.searchParams.get('engine') === 'openai' ? '?engine=openai' : '';

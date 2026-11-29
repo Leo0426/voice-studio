@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101315">
+  <title>创作工作室 · Voice Studio</title>
+  <link rel="icon" href="/favicon.png" type="image/png">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/studio.css">
+  <link rel="stylesheet" href="/dubbing.css">
+  <link rel="stylesheet" href="/transcript-studio.css">
+  <link rel="stylesheet" href="/live-studio.css">
+  <script type="module" src="/studio.js"></script>
+</head>
+<body class="session-pending">
+  <div id="session-screen"><p id="session-status" role="status">正在打开工作室…</p><button type="button" class="secondary" id="session-retry" hidden>重试</button><noscript>请启用 JavaScript 以使用工作室。</noscript></div>
+  <a class="skip" href="#studio-main">跳至创作工具</a>
+  <header class="top"><div class="shell bar">
+    <a href="/" class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>Voice Studio</a>
+    <nav aria-label="工作台"><a href="/#tts">文字转语音</a><a href="/#stt">语音转文字</a><a href="/studio.html" aria-current="page">创作工作室</a><a href="/history.html">任务历史</a></nav>
+    <div class="bar-tools"><a id="studio-account" class="workspace-account" href="/account.html">账号中心</a></div>
+  </div></header>
+  <main class="shell studio-main" id="studio-main">
+    <div class="heading"><h1>创作工作室</h1></div>
+    <nav class="studio-tools" aria-label="创作工具">
+      <a href="#dubbing">脚本配音</a><a href="#review">录音分析</a><a href="#transcript">长录音与字幕</a><a href="#live">实时语音</a>
+    </nav>
+    <p class="hint" id="studio-notice" hidden></p>
+    <section id="dubbing" aria-label="脚本配音" hidden></section>
+    <section id="review" aria-label="录音分析" hidden></section>
+    <section id="transcript" aria-label="长录音与字幕" hidden></section>
+    <section id="live" aria-label="实时语音" hidden></section>
+  </main>
+</body>
+</html>
