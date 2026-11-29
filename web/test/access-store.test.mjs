@@ -257,3 +257,29 @@ test('审计只读、公示时间排序，保留已删除操作的说明且不�
   const json = JSON.stringify(entries);
   for (const secret of [password, memberPassword, root.token, reader.token]) assert.ok(!json.includes(secret));
 });
+
+test('统一身份须显式绑定，沿用原账号和历史，解绑只撤销统一登录会话', async t => {
+  const store = memory(t);
+  const root = await admin(store);
+  const user = await store.createUser(root.token, { username: 'OIDC member', password: memberPassword, roleIds: [] });
+  const local = await login(store, user.username, memberPassword);
+  const issuer = 'https://issuer.example/sso/realms/personal';
+  const subject = 'oidc-member';
+  const id = store.recordTask(user.id, { kind: 'stt', engine: 'openai', label: '历史资料', format: 'txt',
+    status: 'completed', data: Buffer.from('fixture') });
+  await denied(() => store.loginWithOidc(issuer, subject), 403);
+  store.bindOidc(issuer, subject, user.id);
+  store.bindOidc(issuer, subject, user.id);
+  await denied(() => store.bindOidc(issuer, subject, root.user.id), 409);
+  await denied(() => store.bindOidc(issuer, 'different-user', user.id), 409);
+  await denied(() => store.loginWithOidc('https://other.example', subject), 403);
+  const single = store.loginWithOidc(issuer, subject);
+  assert.deepEqual(single.user, local.user);
+  assert.deepEqual(single.permissions, []);
+  assert.equal(store.downloadTask(single.token, id).data.toString(), 'fixture');
+  await denied(() => store.listUsers(single.token), 403);
+  assert.ok(store.unbindOidc(issuer, subject));
+  assert.equal(store.status(single.token).user, null);
+  assert.equal(store.status(local.token).user.id, user.id);
+  await denied(() => store.loginWithOidc(issuer, subject), 403);
+});

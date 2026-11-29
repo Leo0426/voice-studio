@@ -124,6 +124,16 @@ export function createAccessStore({ filename = accountDatabase(), now = Date.now
       );
       CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions(user_id);
       CREATE INDEX IF NOT EXISTS sessions_by_expiry ON sessions(expires);
+      CREATE TABLE IF NOT EXISTS oidc_bindings (
+        issuer TEXT NOT NULL, subject TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY(issuer,subject), UNIQUE(issuer,user_id)
+      );
+      CREATE TABLE IF NOT EXISTS oidc_sessions (
+        token_hash TEXT PRIMARY KEY REFERENCES sessions(token_hash) ON DELETE CASCADE,
+        issuer TEXT NOT NULL, subject TEXT NOT NULL,
+        FOREIGN KEY(issuer,subject) REFERENCES oidc_bindings(issuer,subject) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS oidc_sessions_by_binding ON oidc_sessions(issuer,subject);
       CREATE TABLE IF NOT EXISTS login_limits (
         bucket TEXT PRIMARY KEY, started INTEGER NOT NULL, attempts INTEGER NOT NULL
       );
@@ -233,6 +243,51 @@ export function createAccessStore({ filename = accountDatabase(), now = Date.now
     statement('INSERT INTO sessions(token_hash,user_id,expires) VALUES (?,?,?)')
       .run(digest(token), user.id, time + SESSION_TTL_SECONDS * 1000);
     return { token, ...status(token) };
+  }
+
+  function oidcBinding(issuer, subject) {
+    return statement('SELECT user_id FROM oidc_bindings WHERE issuer=? AND subject=?').get(issuer, subject);
+  }
+
+  const operator = { id: 'nas-operator', username: 'NAS 运维' };
+
+  function bindOidc(issuer, subject, userId) {
+    return transaction(() => {
+      const user = userFor(userId);
+      if (!user?.active) reject(404, '目标账号不存在或已停用。');
+      const current = oidcBinding(issuer, subject);
+      if (current?.user_id === userId) return;
+      if (current || statement('SELECT 1 FROM oidc_bindings WHERE issuer=? AND user_id=?').get(issuer, userId)) {
+        reject(409, '身份或本地账号已有绑定，请先明确解除。');
+      }
+      statement('INSERT INTO oidc_bindings(issuer,subject,user_id) VALUES (?,?,?)').run(issuer, subject, userId);
+      audit(operator, 'oidc.bound', user, { issuer, subject });
+    });
+  }
+
+  function unbindOidc(issuer, subject) {
+    return transaction(() => {
+      const current = oidcBinding(issuer, subject);
+      if (!current) return false;
+      statement('DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM oidc_sessions WHERE issuer=? AND subject=?)')
+        .run(issuer, subject);
+      statement('DELETE FROM oidc_bindings WHERE issuer=? AND subject=?').run(issuer, subject);
+      audit(operator, 'oidc.unbound', userFor(current.user_id), { issuer, subject });
+      return true;
+    });
+  }
+
+  function loginWithOidc(issuer, subject) {
+    return transaction(() => {
+      const binding = oidcBinding(issuer, subject);
+      const user = binding && userFor(binding.user_id);
+      if (!user?.active) reject(403, '该统一身份尚未绑定可用的 Voice Studio 账号。');
+      audit(user, 'oidc.login', user);
+      const session = newSession(user);
+      statement('INSERT INTO oidc_sessions(token_hash,issuer,subject) VALUES (?,?,?)')
+        .run(digest(session.token), issuer, subject);
+      return session;
+    });
   }
 
   function addUser(username, salt, passwordHash, roleIds) {
@@ -534,6 +589,8 @@ export function createAccessStore({ filename = accountDatabase(), now = Date.now
         .run(voice.id, voice.name, voice.prompt, ownerId);
     },
     status, requirePermissions, beginOperation, bootstrap, login, logout, changePassword, listUsers, createUser, updateUser, deleteUser,
+    bindOidc, unbindOidc, loginWithOidc,
+    listOidc: issuer => statement('SELECT subject, user_id AS userId FROM oidc_bindings WHERE issuer=? ORDER BY user_id').all(issuer),
     listRoles, ownRoles, createRole, updateRole, deleteRole, listAudit, close: () => db.close(),
   };
 }

@@ -10,6 +10,7 @@ import { createSpeechBridge } from './backend/speech.mjs';
 import { createOpenAISpeech, openaiAudioTypes, openaiUploadLimit, outputTypes } from './backend/openai.mjs';
 import { createAccessStore } from './backend/access.mjs';
 import { accountDatabase, localSetupCode, setupCodePath } from './backend/setup-code.mjs';
+import { createOidcLogin } from './backend/oidc-login.mjs';
 import { accountRoute, sessionToken } from './backend/account-routes.mjs';
 import { historyRequest, runTask, taskLabel } from './backend/task-history.mjs';
 
@@ -133,12 +134,16 @@ const operations = new Map(Object.entries({
 
 export function createWorkspaceServer({ speech = createSpeechBridge(), openai = createOpenAISpeech(), live = createLiveStudio(),
   database = accountDatabase(), access, setupCode,
+  oidcIssuer = process.env.VOICE_STUDIO_OIDC_ISSUER, oidcClientId = process.env.VOICE_STUDIO_OIDC_CLIENT_ID,
+  oidcSecretFile = process.env.VOICE_STUDIO_OIDC_SECRET_FILE,
   desktop = process.env.VOICE_STUDIO_DESKTOP_CHILD === '1', origin = process.env.VOICE_STUDIO_ORIGIN } = {}) {
   const deployed = origin ? new URL(origin) : null;
   if (deployed && (deployed.protocol !== 'https:' || deployed.origin !== origin || desktop)) {
     throw new Error('VOICE_STUDIO_ORIGIN 必须是 NAS 的 HTTPS 源地址。');
   }
   access ??= createAccessStore({ filename: database });
+  const oidc = createOidcLogin({ origin: deployed?.origin, issuer: oidcIssuer, clientId: oidcClientId,
+    secretFile: oidcSecretFile, access });
   if (!setupCode && database === ':memory:') setupCode = randomBytes(16).toString('hex');
   if (!setupCode && access.status().needsSetup) localSetupCode(database);
   const pendingRequests = new Set();
@@ -184,6 +189,12 @@ export function createWorkspaceServer({ speech = createSpeechBridge(), openai = 
           if (!res.writableEnded) json(res, result);
           return;
         }
+        if (path.startsWith('/api/auth/oidc/')) {
+          if (!oidc) fail(404, '接口不存在。');
+          const result = await oidc({ req, res, url, readObject });
+          if (!res.writableEnded) json(res, result);
+          return;
+        }
         if (path.startsWith('/api/auth/') || path.startsWith('/api/admin/')) {
           const result = await accountRoute({ path, req, res, token, access, readObject, secure: Boolean(deployed),
             setupCode: () => setupCode ?? localSetupCode(database),
@@ -192,6 +203,7 @@ export function createWorkspaceServer({ speech = createSpeechBridge(), openai = 
               if (!setupCode) try { rmSync(setupCodePath(database), { force: true }); } catch { /* inert after bootstrap */ }
             },
           });
+          if (oidc && path === '/api/auth/session' && req.method === 'GET') result.oidcEnabled = !result.needsSetup;
           return json(res, result);
         }
         if (path === '/api/openai/key' && req.method === 'GET') {

@@ -24,11 +24,11 @@ export function sessionToken(req) {
 }
 
 function sendSessionCookie(req, res, secure, part = '') {
-  res.setHeader('Set-Cookie', cookieName(req) + '=' + part + '; Path=/api; HttpOnly; SameSite=Strict; Max-Age='
+  res.appendHeader('Set-Cookie', cookieName(req) + '=' + part + '; Path=/api; HttpOnly; SameSite=Strict; Max-Age='
     + (part ? SESSION_TTL_SECONDS : 0) + (secure ? '; Secure' : ''));
 }
 
-function startBrowserSession(req, res, secure, { token, ...state }) {
+export function startBrowserSession(req, res, secure, { token, ...state }) {
   sendSessionCookie(req, res, secure, token.slice(0, 22));
   return { ...state, browserProof: token.slice(22) };
 }

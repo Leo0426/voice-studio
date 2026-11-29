@@ -1,7 +1,12 @@
 **
 !package.json
+!package-lock.json
+!vendor/
+!vendor/auth-center-oidc/
+!vendor/auth-center-oidc/**
 !scripts/
 !scripts/setup-code.mjs
+!scripts/oidc-accounts.mjs
 !web/
 !web/backend/
 !web/backend/**

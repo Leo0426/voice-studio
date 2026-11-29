@@ -4,7 +4,8 @@ import {
 } from './session.js';
 
 const el = id => document.getElementById(id);
-const returnTo = new URLSearchParams(location.search).get('returnTo');
+const query = new URLSearchParams(location.search);
+const returnTo = query.get('returnTo');
 const back = conversionReturn(returnTo);
 const sectionPermissions = { users: 'users.manage', roles: 'roles.manage', 'openai-key': 'keys.manage', audit: 'audit.read' };
 const builtinNames = { admin: '管理员', member: '成员', auditor: '审计员' };
@@ -113,7 +114,7 @@ function roleRows(roles) {
     return [role.name, (role.parentIds || []).map(roleName).join('、') || '—', access, role.builtin ? '内置角色' : entityActions('roles', role, editRole)];
   }), '还没有可管理的角色。');
 }
-const auditActions = { setup:'初始化管理员', login:'登录', logout:'退出登录', 'password.changed':'修改密码', 'user.created':'创建用户', 'user.updated':'更新用户', 'user.deleted':'删除用户', 'role.created':'创建角色', 'role.updated':'更新角色', 'role.deleted':'删除角色' };
+const auditActions = { 'oidc.login':'统一账号登录', 'oidc.bound':'绑定统一账号', 'oidc.unbound':'解绑统一账号', setup:'初始化管理员', login:'登录', logout:'退出登录', 'password.changed':'修改密码', 'user.created':'创建用户', 'user.updated':'更新用户', 'user.deleted':'删除用户', 'role.created':'创建角色', 'role.updated':'更新角色', 'role.deleted':'删除角色' };
 function auditRows(entries) {
   return table(['发生时间','操作者','操作','对象','详情'], entries.map(entry => {
     const op = entry.action.endsWith('.request') ? permissionName(entry.action.slice(0,-8)) : auditActions[entry.action] || entry.action;
@@ -304,6 +305,7 @@ for (const [id, callback] of [['add-user',()=>editUser()],['add-role',()=>editRo
 window.addEventListener('hashchange',refreshView);
 
 function signedOut(needsSetup) {
+  el('sign-oidc').hidden = !session.oidcEnabled;
   el('bootstrap-fields').hidden = !needsSetup;
   el('confirm-password').required = needsSetup;
   el('setup-code').required = needsSetup;
@@ -314,6 +316,18 @@ function signedOut(needsSetup) {
   el('sign-submit').textContent = needsSetup ? '创建管理员并登录' : '登录';
   el('signed-out').hidden=false;
 }
+el('sign-oidc').addEventListener('click', async () => {
+  const button = el('sign-oidc');
+  button.disabled = true;
+  status('sign-status', '正在打开统一登录…');
+  try {
+    const result = await json('/api/auth/oidc/start', 'POST', returnTo ? { returnTo: back } : {}, false);
+    location.assign(result.authorizationUrl);
+  } catch (error) {
+    status('sign-status', explain(error), true);
+    button.disabled = false;
+  }
+});
 el('sign-form').addEventListener('submit',async event=>{
   event.preventDefault();
   if (el('sign-submit').disabled) return;
@@ -366,12 +380,30 @@ el('password-form').addEventListener('submit',async event=>{
 });
 async function start() {
   try {
+    let oidcError = '';
+    if (query.has('oidc')) {
+      const state = query.get('oidc');
+      query.delete('oidc');
+      const remaining = query.toString();
+      history.replaceState(null, '', location.pathname + (remaining ? '?' + remaining : '') + location.hash);
+      if (state === 'ready') {
+        try {
+          const result = await json('/api/auth/oidc/complete', 'POST', {}, false);
+          saveBrowserProof(result.browserProof);
+          announceChange();
+          if (returnTo) { location.replace(back); return; }
+        } catch (error) { oidcError = explain(error); }
+      } else {
+        oidcError = '统一登录未完成或该身份未获授权，请重试或使用 Voice Studio 密码登录。';
+      }
+    }
     session = await readSession();
     checkSession = watchSession(session,lockAndReload);
     el('account-loading').hidden=true;
     if (!session.user?.active) {
       signedOut(session.needsSetup);
-      if(new URLSearchParams(location.search).get('changed')==='1') status('sign-status','密码已更新，请用新密码重新登录。');
+      if (oidcError) status('sign-status', oidcError, true);
+      else if (query.get('changed') === '1') status('sign-status','密码已更新，请用新密码重新登录。');
       return;
     }
     el('back-workspace').href = back;

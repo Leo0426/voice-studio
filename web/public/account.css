@@ -10,7 +10,7 @@
 .account-page input:not([type=checkbox]) {width:100%;min-width:0;padding:9px 12px;border:1px solid var(--line);border-radius:6px;background:var(--well);color:var(--ink)}
 .account-page h2 {font-size:18px}
 .account-page .primary,.account-page .secondary {min-height:37px;padding:7px 14px}
-.account-login .primary {width:100%;margin-top:15px}
+.account-login .primary,#sign-oidc {width:100%;margin-top:15px}
 .form-help,.account-status,.account-page small {font-size:13px;line-height:1.6}
 .form-help {margin-top:9px}
 .account-status {color:var(--accent);overflow-wrap:anywhere}

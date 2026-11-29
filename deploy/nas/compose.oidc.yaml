@@ -1,0 +1,13 @@
+services:
+  app:
+    environment:
+      VOICE_STUDIO_OIDC_ISSUER: ${VOICE_STUDIO_OIDC_ISSUER:?Set the exact OIDC issuer}
+      VOICE_STUDIO_OIDC_CLIENT_ID: voice-web
+      VOICE_STUDIO_OIDC_SECRET_FILE: /run/secrets/voice-oidc
+    volumes:
+      - type: bind
+        source: ${VOICE_STUDIO_OIDC_SECRET_FILE:?Set an existing protected client secret file}
+        target: /run/secrets/voice-oidc
+        read_only: true
+        bind:
+          create_host_path: false

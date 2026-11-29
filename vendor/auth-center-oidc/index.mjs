@@ -1,0 +1,96 @@
+import * as oidc from 'openid-client';
+import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { endpoint } from './urls.mjs';
+
+export async function connect({ issuer, clientId, clientSecret, redirectUri, allowLoopback = false }) {
+  const issuerUrl = endpoint(issuer, allowLoopback);
+  const redirect = endpoint(redirectUri, allowLoopback);
+  if (!clientId || !clientSecret) throw new TypeError('Client ID and secret are required');
+
+  const execute = [oidc.enableNonRepudiationChecks];
+  if (issuerUrl.protocol === 'http:') execute.unshift(oidc.allowInsecureRequests);
+  const config = await oidc.discovery(issuerUrl, clientId, {
+    id_token_signed_response_alg: 'RS256',
+  }, oidc.ClientSecretBasic(clientSecret), { execute, timeout: 5 });
+  const jwksUrl = endpoint(config.serverMetadata().jwks_uri, allowLoopback);
+  if (jwksUrl.origin !== issuerUrl.origin) throw new Error('JWKS origin must match issuer origin');
+  const jwks = createRemoteJWKSet(jwksUrl);
+
+  return {
+    async begin({ silent = false } = {}) {
+      const transaction = {
+        state: oidc.randomState(),
+        nonce: oidc.randomNonce(),
+        verifier: oidc.randomPKCECodeVerifier(),
+        expiresAt: Date.now() + 5 * 60_000,
+      };
+      const url = oidc.buildAuthorizationUrl(config, {
+        redirect_uri: redirect.href,
+        scope: 'openid',
+        state: transaction.state,
+        nonce: transaction.nonce,
+        code_challenge: await oidc.calculatePKCECodeChallenge(transaction.verifier),
+        code_challenge_method: 'S256',
+        ...(silent && { prompt: 'none' }),
+      });
+      return { url, transaction };
+    },
+
+    async finish(callback, transaction) {
+      const url = new URL(callback);
+      if (url.origin !== redirect.origin || url.pathname !== redirect.pathname || url.hash ||
+          !transaction || transaction.expiresAt <= Date.now() || !transaction.state ||
+          !transaction.verifier || !transaction.nonce) {
+        throw new Error('Invalid login callback or transaction');
+      }
+      const tokens = await oidc.authorizationCodeGrant(config, url, {
+        expectedState: transaction.state,
+        expectedNonce: transaction.nonce,
+        pkceCodeVerifier: transaction.verifier,
+        idTokenExpected: true,
+      });
+      return { subject: tokens.claims().sub, accessToken: tokens.access_token };
+    },
+
+    async verify(accessToken) {
+      const { payload } = await jwtVerify(accessToken, jwks, {
+        issuer,
+        audience: clientId,
+        algorithms: ['RS256'],
+        requiredClaims: ['exp', 'iat', 'sub', 'azp', 'typ'],
+      });
+      if (payload.azp !== clientId || payload.typ !== 'Bearer' ||
+          typeof payload.sub !== 'string' || !payload.sub) {
+        throw new Error('Expected a Keycloak access token issued for this client');
+      }
+      const roles = Object.hasOwn(payload.resource_access ?? {}, clientId)
+        ? payload.resource_access[clientId]?.roles
+        : undefined;
+      return {
+        issuer: payload.iss,
+        subject: payload.sub,
+        roles: Array.isArray(roles) ? roles.filter(role => typeof role === 'string') : [],
+        expiresAt: payload.exp,
+      };
+    },
+  };
+}
+
+export function requireBearer(client, role, handler) {
+  return async (req, res) => {
+    const token = /^Bearer ([^\s,]+)$/i.exec(req.headers.authorization ?? '')?.[1];
+    let identity;
+    try {
+      if (token) identity = await client.verify(token);
+    } catch {
+      // Authentication failures deliberately share one public response.
+    }
+    if (!identity) {
+      res.writeHead(401, { 'WWW-Authenticate': 'Bearer' }).end('Unauthorized');
+    } else if (!identity.roles.includes(role)) {
+      res.writeHead(403).end('Forbidden');
+    } else {
+      await handler(req, res, identity);
+    }
+  };
+}

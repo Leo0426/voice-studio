@@ -114,11 +114,11 @@ npm start
 
 ### 部署到 NAS
 
-在 NAS 上使用 `deploy/nas/compose.yaml` 启动服务。应用通过 Docker 网络向 frpc 提供 HTTP，frpc 通过 TLS 连接云端 frps。浏览器通过云端 Caddy 的 HTTPS 域名访问。NAS 提供 OpenAI 转换，本机 Qwen 和 Whisper 继续通过运行模型的 Mac 提供。
+在 NAS 上使用 `deploy/nas/compose.yaml` 启动服务。应用在 NAS 回环端口 14003 向同机共享 frpc 提供 HTTP，frpc 通过 TLS 连接云端 frps。浏览器通过云端 Caddy 的 HTTPS 域名访问。NAS 提供 OpenAI 转换，本机 Qwen 和 Whisper 继续通过运行模型的 Mac 提供。
 
 - `VOICE_STUDIO_ORIGIN` 为浏览器实际访问的 HTTPS 源地址，例如 `https://voice-studio.example.com`。
 - `VOICE_STUDIO_DATA` 为账号、任务历史和密钥的持久化目录，确保 UID `1000` 可写。更新和回退时使用同一目录。
-- `FRP_SERVER_ADDR` 和 `FRP_SERVER_PORT` 指向云端 frps，默认端口为 `7000`。`FRP_REMOTE_PORT` 是云端提供给 Caddy 的端口，默认为 `14003`。`FRP_TOKEN_FILE` 指向 NAS 上已有的 frp 令牌文件。
+- 共享 frpc 将 NAS 的 `127.0.0.1:14003` 映射至云端回环端口 14003。统一登录的接入、绑定和撤回见 [NAS 统一登录](deploy/nas/oidc.md)。
 
 将域名解析到 Caddy 所在的云服务器。云端 frps 设置 `proxyBindAddr = "127.0.0.1"`，让转发端口只供云端 Caddy 使用。Caddy 为域名提供 HTTPS，并将请求转发到对应的 frp 端口。
 
