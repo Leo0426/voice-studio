@@ -76,7 +76,7 @@ export function announceChange() {
 }
 
 function fingerprint(data) {
-  return JSON.stringify([data.needsSetup, Boolean(data.oidcEnabled), data.user?.id, data.user?.active, [...(data.user?.roleIds || [])].sort(), [...data.permissions].sort()]);
+  return JSON.stringify([data.needsSetup, Boolean(data.oidcEnabled), Boolean(data.oidcOnly), data.user?.id, data.user?.active, [...(data.user?.roleIds || [])].sort(), [...data.permissions].sort()]);
 }
 
 export function watchSession(initial, onChange) {

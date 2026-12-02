@@ -258,28 +258,60 @@ test('审计只读、公示时间排序，保留已删除操作的说明且不�
   for (const secret of [password, memberPassword, root.token, reader.token]) assert.ok(!json.includes(secret));
 });
 
-test('统一身份须显式绑定，沿用原账号和历史，解绑只撤销统一登录会话', async t => {
-  const store = memory(t);
-  const root = await admin(store);
-  const user = await store.createUser(root.token, { username: 'OIDC member', password: memberPassword, roleIds: [] });
-  const local = await login(store, user.username, memberPassword);
+test('已有统一身份绑定沿用原账号和任务历史，Keycloak 角色不覆盖原有本机权限', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'voice-oidc-store-'));
+  const filename = join(dir, 'access.sqlite');
   const issuer = 'https://issuer.example/sso/realms/personal';
   const subject = 'oidc-member';
-  const id = store.recordTask(user.id, { kind: 'stt', engine: 'openai', label: '历史资料', format: 'txt',
+  const legacy = createAccessStore({ filename });
+  const store = createAccessStore({ filename, oidcIssuer: issuer });
+  t.after(async () => { legacy.close(); store.close(); await rm(dir, { recursive: true, force: true }); });
+  const root = await admin(legacy);
+  const user = await legacy.createUser(root.token, { username: 'OIDC member', password: memberPassword, roleIds: [] });
+  const local = await login(legacy, user.username, memberPassword);
+  const id = legacy.recordTask(user.id, { kind: 'stt', engine: 'openai', label: '历史资料', format: 'txt',
     status: 'completed', data: Buffer.from('fixture') });
-  await denied(() => store.loginWithOidc(issuer, subject), 403);
   store.bindOidc(issuer, subject, user.id);
   store.bindOidc(issuer, subject, user.id);
   await denied(() => store.bindOidc(issuer, subject, root.user.id), 409);
   await denied(() => store.bindOidc(issuer, 'different-user', user.id), 409);
-  await denied(() => store.loginWithOidc('https://other.example', subject), 403);
-  const single = store.loginWithOidc(issuer, subject);
-  assert.deepEqual(single.user, local.user);
-  assert.deepEqual(single.permissions, []);
+  const identity = { issuer, subject, roles: ['login'], username: 'keycloak-member' };
+  await denied(() => store.loginWithOidc({ ...identity, issuer: 'https://other.example' }), 403);
+  assert.equal(store.status(local.token).user, null);
+  const single = store.loginWithOidc(identity);
+  assert.equal(single.user.id, user.id);
+  assert.equal(single.user.username, 'keycloak-member');
+  assert.deepEqual(single.user.roleIds, ['member']);
+  assert.equal(legacy.status(single.token).user, null);
+  assert.deepEqual(legacy.status(local.token).user, local.user);
   assert.equal(store.downloadTask(single.token, id).data.toString(), 'fixture');
   await denied(() => store.listUsers(single.token), 403);
   assert.ok(store.unbindOidc(issuer, subject));
   assert.equal(store.status(single.token).user, null);
-  assert.equal(store.status(local.token).user.id, user.id);
-  await denied(() => store.loginWithOidc(issuer, subject), 403);
+  const unbound = store.loginWithOidc(identity);
+  assert.notEqual(unbound.user.id, user.id);
+  await denied(() => store.downloadTask(unbound.token, id), 404);
+});
+
+test('按 Keycloak subject 自动登记，同名用户隔离，角色变化撤销旧会话', async t => {
+  const issuer = 'https://issuer.example/sso/realms/personal';
+  const store = memory(t, { oidcIssuer: issuer });
+  const identity = { issuer, subject: 'account-one', roles: ['login', 'admin'], username: 'same-name' };
+  assert.deepEqual(store.status(), { oidcOnly: true, oidcEnabled: true, needsSetup: false, user: null, permissions: [] });
+  await denied(() => store.loginWithOidc({ ...identity, roles: ['admin'] }), 403);
+  const first = store.loginWithOidc(identity);
+  assert.ok(store.requirePermissions(first.token, 'keys.manage').user.active);
+  const current = store.loginWithOidc({ ...identity, username: 'renamed' });
+  assert.equal(current.user.id, first.user.id);
+  assert.equal(store.status(first.token).user.username, 'renamed');
+  const other = store.loginWithOidc({ ...identity, subject: 'account-two', roles: ['login'] });
+  assert.notEqual(other.user.id, first.user.id);
+  await denied(() => store.requirePermissions(other.token, 'keys.manage'), 403);
+  const demoted = store.loginWithOidc({ ...identity, roles: ['login', 'auditor'] });
+  assert.equal(demoted.user.id, first.user.id);
+  assert.deepEqual(demoted.user.roleIds, ['auditor']);
+  assert.deepEqual(demoted.permissions, ['audit.read']);
+  assert.equal(store.status(first.token).user, null);
+  assert.equal(store.status(current.token).user, null);
+  assert.equal(store.status(other.token).user.id, other.user.id);
 });

@@ -2,6 +2,7 @@ import {
   announceChange, browserProof, can, conversionReturn, forgetBrowserProof,
   protectedFetch, readSession, saveBrowserProof, watchSession,
 } from './session.js';
+import { accountLocale, preferredAccountLocale, setAccountLocale, translate } from './account-locale.js';
 
 const el = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);
@@ -9,7 +10,35 @@ const returnTo = query.get('returnTo');
 const back = conversionReturn(returnTo);
 const sectionPermissions = { users: 'users.manage', roles: 'roles.manage', 'openai-key': 'keys.manage', audit: 'audit.read' };
 const builtinNames = { admin: '管理员', member: '成员', auditor: '审计员' };
-let session, catalog, checkSession, loadingView = 0, editorAction;
+const englishRoles = { admin: 'Administrator', member: 'Member', auditor: 'Auditor' };
+const englishPermissions = {
+  'tts.local': 'Local text-to-speech',
+  'stt.local': 'Local speech-to-text',
+  'tts.openai': 'OpenAI text-to-speech',
+  'stt.openai': 'OpenAI speech-to-text',
+  'voices.manage': 'Create custom OpenAI voices',
+  'keys.manage': 'Manage OpenAI keys',
+  'users.manage': 'Manage users and assign roles',
+  'roles.manage': 'Manage roles and permissions',
+  'audit.read': 'View the audit log',
+  'desktop.manage': 'Manage local models and voices',
+};
+const oidcNotices = {
+  expired: ['登录请求已过期，请重新发起登录。', 'The sign-in request expired. Start a new sign-in.'],
+  denied: ['此账号没有 Voice Studio 访问权限，请联系管理员。', 'This account has no access to Voice Studio. Contact your administrator.'],
+  failed: ['未能验证本次登录，请重试。', 'We could not verify this sign-in. Try again.'],
+  cancelled: ['本次登录已取消。', 'Sign-in was canceled.'],
+  unavailable: ['暂时无法连接认证中心，请稍后重试。', '认证中心 is temporarily unavailable. Try again in a moment.'],
+};
+const httpErrors = {
+  400: 'Check the information you entered and try again.',
+  401: 'Sign in again to continue.',
+  403: 'You do not have permission for this action.',
+  409: 'The account state changed. Refresh and try again.',
+  429: 'Too many requests. Try again in a moment.',
+};
+const localizedStatus = new Map();
+let session, catalog, auditEntries, checkSession, loadingView = 0, editorAction;
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -17,24 +46,35 @@ function node(tag, text, className) {
   if (className) element.className = className;
   return element;
 }
-function status(id, text = '', error = false) {
+function status(id, copy = '', error = false) {
   const target = el(id);
-  target.textContent = text;
+  if (Array.isArray(copy)) {
+    const text = document.createTextNode(translate(...copy));
+    target.replaceChildren(text);
+    localizedStatus.set(id, { text, copy });
+  } else {
+    target.textContent = copy;
+    localizedStatus.delete(id);
+  }
   target.classList.toggle('error', error);
 }
+status('loading-text', ['正在检查登录状态…', 'Checking your sign-in…']);
 async function json(path, method = 'GET', body, protectedRoute = true) {
   const response = await (protectedRoute ? protectedFetch : fetch)(path, {
     method, cache: 'no-store', headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15000),
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(result.error || '请求失败，请重试。'), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(result.error || '请求失败，请重试。'), {
+    status: response.status, oidcReason: result.oidcReason,
+  });
   return result;
 }
 function explain(error) {
-  if (error.name === 'TimeoutError') return '请求超时，请重新读取当前状态。';
-  if (error instanceof TypeError) return '无法连接本机服务，请重试。';
-  return error.message;
+  if (Object.hasOwn(oidcNotices, error.oidcReason)) return oidcNotices[error.oidcReason];
+  if (error.name === 'TimeoutError') return ['请求超时，请重新读取当前状态。', 'The request timed out. Refresh and try again.'];
+  if (error instanceof TypeError) return ['无法连接服务，请重试。', 'Could not reach the service. Try again.'];
+  return [error.message, httpErrors[error.status] || 'The request failed. Try again.'];
 }
 function lockAndReload() {
   document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
@@ -45,30 +85,39 @@ function lockAndReload() {
   location.reload();
 }
 function roleName(id) {
+  if (accountLocale === 'en' && Object.hasOwn(englishRoles, id)) return englishRoles[id];
   return catalog?.roles.find(role => role.id === id)?.name || builtinNames[id] || id;
 }
 function permissionName(id) {
+  if (accountLocale === 'en' && Object.hasOwn(englishPermissions, id)) return englishPermissions[id];
   return catalog?.permissions.find(permission => permission.id === id)?.label || id;
+}
+function sectionAvailable(id) {
+  if (id === 'profile') return true;
+  if (session.oidcOnly && (id === 'users' || id === 'roles')) return false;
+  return Object.hasOwn(sectionPermissions, id) && can(sectionPermissions[id]);
 }
 function allowedSection() {
   const id = location.hash.slice(1);
-  return Object.hasOwn(sectionPermissions, id) && can(sectionPermissions[id]) ? id : 'profile';
+  return sectionAvailable(id) ? id : 'profile';
 }
 function currentUser() {
-  el('profile-name').textContent = '当前用户 · ' + session.user.username;
+  el('profile-name').textContent = translate('当前用户 · ', 'Signed in as ') + session.user.username;
   const roles = session.user.roleIds.map(id => node('span', roleName(id), 'role-pill'));
-  el('my-roles').replaceChildren(...(roles.length ? roles : [node('span','尚未分配角色')]));
-  el('my-permissions').replaceChildren(...(session.permissions.length ? session.permissions.map(permissionName) : ['尚未分配权限']).map(label => node('li', label)));
+  el('my-roles').replaceChildren(...(roles.length ? roles : [node('span',translate('尚未分配角色','No roles assigned'))]));
+  el('my-permissions').replaceChildren(...(session.permissions.length ? session.permissions.map(permissionName) : [translate('尚未分配权限','No permissions granted')]).map(label => node('li', label)));
   el('profile-voice').hidden = !can('voices.manage');
   el('profile-tools').hidden = el('profile-voice').hidden;
+  el('password-heading').hidden = el('password-form').hidden = Boolean(session.oidcOnly);
+  el('profile-keycloak-note').hidden = !session.oidcOnly;
 }
 function showKeySource(source) {
   const messages = {
-    none: '尚未配置 OpenAI 密钥。',
-    file: '已配置工作区密钥。可粘贴新密钥进行更换。',
-    environment: '当前使用服务端环境变量 OPENAI_API_KEY。请通过部署环境更换。',
+    none: ['尚未配置 OpenAI 密钥。', 'No OpenAI key is configured.'],
+    file: ['已配置工作区密钥。可粘贴新密钥进行更换。', 'A workspace key is configured. Paste a new key to replace it.'],
+    environment: ['当前使用服务端环境变量 OPENAI_API_KEY。请通过部署环境更换。', 'This workspace uses OPENAI_API_KEY. Update it in the deployment environment.'],
   };
-  status('key-source', messages[source] ?? '正在读取密钥状态…');
+  status('key-source', messages[source] ?? ['正在读取密钥状态…', 'Checking key status…']);
   el('key-form').hidden = !['none', 'file'].includes(source);
 }
 function action(label, callback, danger = false) {
@@ -114,22 +163,43 @@ function roleRows(roles) {
     return [role.name, (role.parentIds || []).map(roleName).join('、') || '—', access, role.builtin ? '内置角色' : entityActions('roles', role, editRole)];
   }), '还没有可管理的角色。');
 }
-const auditActions = { 'oidc.login':'统一账号登录', 'oidc.bound':'绑定统一账号', 'oidc.unbound':'解绑统一账号', setup:'初始化管理员', login:'登录', logout:'退出登录', 'password.changed':'修改密码', 'user.created':'创建用户', 'user.updated':'更新用户', 'user.deleted':'删除用户', 'role.created':'创建角色', 'role.updated':'更新角色', 'role.deleted':'删除角色' };
+const auditActions = {
+  'oidc.login': ['统一账号登录', 'Sign-in via 认证中心'],
+  'oidc.bound': ['绑定统一账号', 'Linked an account from 认证中心'],
+  'oidc.unbound': ['解绑统一账号', 'Unlinked an account from 认证中心'],
+  setup: ['初始化管理员', 'Initialized administrator'],
+  login: ['登录', 'Signed in'],
+  logout: ['退出登录', 'Signed out'],
+  'password.changed': ['修改密码', 'Changed password'],
+  'user.created': ['创建用户', 'Created user'],
+  'user.updated': ['更新用户', 'Updated user'],
+  'user.deleted': ['删除用户', 'Deleted user'],
+  'role.created': ['创建角色', 'Created role'],
+  'role.updated': ['更新角色', 'Updated role'],
+  'role.deleted': ['删除角色', 'Deleted role'],
+};
+const auditDetails = {
+  roleIds: ['角色', 'Roles'], parentIds: ['继承角色', 'Inherited roles'],
+  permissions: ['权限', 'Permissions'], active: ['启用', 'Enabled'],
+  passwordReset: ['重置密码', 'Password reset'], name: ['名称', 'Name'],
+};
 function auditRows(entries) {
-  return table(['发生时间','操作者','操作','对象','详情'], entries.map(entry => {
-    const op = entry.action.endsWith('.request') ? permissionName(entry.action.slice(0,-8)) : auditActions[entry.action] || entry.action;
-    const detail = Object.entries(entry.details || {});
-    const detailNames = { roleIds:'角色', parentIds:'继承角色', permissions:'权限', active:'启用', passwordReset:'重置密码', name:'名称' };
+  const headers = translate(['发生时间','操作者','操作','对象','详情'], ['Time','Actor','Action','Target','Details']);
+  return table(headers, entries.map(entry => {
+    const label = Object.hasOwn(auditActions, entry.action) ? translate(...auditActions[entry.action]) : entry.action;
+    const operation = entry.action.endsWith('.request') ? permissionName(entry.action.slice(0, -8)) : label;
+    const details = Object.entries(entry.details || {});
     const info = node('details');
-    info.append(node('summary', '展开'));
-    for (const [key, value] of detail) {
+    info.append(node('summary', translate('展开', 'Expand')));
+    for (const [key, value] of details) {
       let display = value;
-      if (Array.isArray(value)) display = value.map(item => ['roleIds','parentIds'].includes(key) ? roleName(item) : key === 'permissions' ? permissionName(item) : item).join('、');
-      if (typeof value === 'boolean') display = value ? '是' : '否';
-      info.append(node('p', (detailNames[key] || key) + ' · ' + display));
+      if (Array.isArray(value)) display = value.map(item => ['roleIds','parentIds'].includes(key) ? roleName(item) : key === 'permissions' ? permissionName(item) : item).join(translate('、', ', '));
+      if (typeof value === 'boolean') display = value ? translate('是', 'Yes') : translate('否', 'No');
+      const detail = Object.hasOwn(auditDetails, key) ? translate(...auditDetails[key]) : key;
+      info.append(node('p', detail + ' · ' + display));
     }
-    return [new Date(entry.at).toLocaleString('zh-CN',{hour12:false}), entry.actor || '—', op, entry.target || '—', detail.length ? info : '—'];
-  }), '暂无审计记录。');
+    return [new Date(entry.at).toLocaleString(accountLocale, { hour12: false }), entry.actor || '—', operation, entry.target || '—', details.length ? info : '—'];
+  }), translate('暂无审计记录。', 'No audit entries yet.'));
 }
 
 async function refreshView() {
@@ -137,14 +207,15 @@ async function refreshView() {
   const view = allowedSection(), ticket = ++loadingView;
   for (const id of ['profile', ...Object.keys(sectionPermissions)]) {
     const link = el('account-tabs').querySelector('[href="#' + id + '"]');
-    link.hidden = id !== 'profile' && !can(sectionPermissions[id]);
+    link.hidden = !sectionAvailable(id);
     if (id === view) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
     el('panel-' + id).hidden = id !== view;
   }
   if (el('edit-dialog').open) el('edit-dialog').close();
   const container = el(view + '-list');
-  if (container) container.replaceChildren(node('p','正在读取…','empty-row'));
+  if (container) container.replaceChildren(node('p',translate('正在读取…','Loading…'),'empty-row'));
+  if (view === 'audit') auditEntries = undefined;
   el('key-form').reset();
   status('key-status');
   if (view === 'openai-key') showKeySource();
@@ -159,13 +230,18 @@ async function refreshView() {
     currentUser();
     if (view === 'users') container.replaceChildren(userRows(result.users));
     if (view === 'roles') container.replaceChildren(roleRows(result.roles));
-    if (view === 'audit') container.replaceChildren(auditRows(result.entries));
+    if (view === 'audit') {
+      auditEntries = result.entries;
+      container.replaceChildren(auditRows(auditEntries));
+    }
     if (view === 'openai-key') showKeySource(result.keySource);
   } catch (error) {
     if (ticket !== loadingView) return;
     container?.replaceChildren();
     status('account-status', explain(error), true);
-    el('account-status').append(' ',action('重试',refreshView));
+    const retry = action(translate('重试', 'Retry'), refreshView);
+    retry.id = 'retry-account-view';
+    el('account-status').append(' ',retry);
   }
 }
 
@@ -175,18 +251,18 @@ el('key-form').addEventListener('submit', async event => {
   if (button.disabled || !can('keys.manage') || allowedSection() !== 'openai-key') return;
   const apiKey = el('key-input').value.trim();
   if (!apiKey || /[^A-Za-z0-9._+/=-]/.test(apiKey)) {
-    status('key-status', '请输入有效的单行 API Key。', true);
+    status('key-status', ['请输入有效的单行 API Key。', 'Enter a valid single-line API key.'], true);
     return;
   }
   const ticket = loadingView;
   button.disabled = true;
-  status('key-status', '正在保存…');
+  status('key-status', ['正在保存…', 'Saving…']);
   try {
     const { openai } = await json('/api/openai/key', 'POST', { apiKey });
     announceChange();
     if (ticket !== loadingView) return;
     showKeySource(openai.keySource);
-    status('key-status', '密钥已保存。');
+    status('key-status', ['密钥已保存。', 'Key saved.']);
   } catch (error) {
     if (ticket === loadingView) status('key-status', explain(error), true);
   } finally {
@@ -305,32 +381,42 @@ for (const [id, callback] of [['add-user',()=>editUser()],['add-role',()=>editRo
 window.addEventListener('hashchange',refreshView);
 
 function signedOut(needsSetup) {
-  el('sign-oidc').hidden = !session.oidcEnabled;
+  const oidcOnly = Boolean(session.oidcOnly);
+  const oidc = el('sign-oidc');
+  oidc.hidden = !session.oidcEnabled;
+  oidc.classList.toggle('primary', oidcOnly);
+  oidc.classList.toggle('secondary', !oidcOnly);
+  oidc.textContent = oidcOnly ? translate('通过认证中心登录', 'Sign in via 认证中心') : '使用统一账号登录';
+  el('sign-form').hidden = el('sign-submit').hidden = oidcOnly;
   el('bootstrap-fields').hidden = !needsSetup;
   el('confirm-password').required = needsSetup;
   el('setup-code').required = needsSetup;
   el('sign-password').minLength = needsSetup ? 8 : 1;
   el('sign-password').autocomplete = needsSetup ? 'new-password' : 'current-password';
-  el('sign-title').textContent = needsSetup ? '创建首个管理员' : '登录 Voice Studio';
-  el('sign-intro').textContent = needsSetup ? '为这台设备创建管理员账号，密码为 8 至 128 个字符。' : '使用管理员分配的用户名和密码登录。';
+  el('sign-title').textContent = needsSetup ? '创建首个管理员' : translate('登录 Voice Studio', 'Sign in to Voice Studio');
+  el('sign-intro').textContent = oidcOnly ? translate('请使用认证中心账号登录。新用户验证邮箱后即可使用 Voice Studio。', 'Sign in with your 认证中心 account. New users can use Voice Studio after verifying their email.')
+    : needsSetup ? '为这台设备创建管理员账号，密码为 8 至 128 个字符。' : '使用管理员分配的用户名和密码登录。';
   el('sign-submit').textContent = needsSetup ? '创建管理员并登录' : '登录';
   el('signed-out').hidden=false;
 }
 el('sign-oidc').addEventListener('click', async () => {
   const button = el('sign-oidc');
   button.disabled = true;
-  status('sign-status', '正在打开统一登录…');
+  const language = el('account-language');
+  language.disabled = true;
+  status('sign-status', ['正在打开认证中心…', 'Opening 认证中心…']);
   try {
-    const result = await json('/api/auth/oidc/start', 'POST', returnTo ? { returnTo: back } : {}, false);
+    const result = await json('/api/auth/oidc/start', 'POST', { locale: accountLocale, ...(returnTo ? { returnTo: back } : {}) }, false);
     location.assign(result.authorizationUrl);
   } catch (error) {
     status('sign-status', explain(error), true);
     button.disabled = false;
+    language.disabled = false;
   }
 });
 el('sign-form').addEventListener('submit',async event=>{
   event.preventDefault();
-  if (el('sign-submit').disabled) return;
+  if (session.oidcOnly || el('sign-submit').disabled) return;
   const setup = session.needsSetup;
   if (setup && el('sign-password').value !== el('confirm-password').value) {status('sign-status','两次输入的密码不一致。',true);return;}
   el('sign-submit').disabled=true;
@@ -365,6 +451,7 @@ el('logout').addEventListener('click',async()=>{
 });
 el('password-form').addEventListener('submit',async event=>{
   event.preventDefault();
+  if (session.oidcOnly) return;
   const button=event.submitter || el('password-form').querySelector('button');
   if(button.disabled) return;
   if(el('new-password').value !== el('repeat-password').value){status('password-status','两次输入的新密码不一致。',true);return;}
@@ -378,38 +465,63 @@ el('password-form').addEventListener('submit',async event=>{
   } catch(error) { status('password-status',explain(error),true);void checkSession(); }
   finally {el('password-form').reset();button.disabled=false;}
 });
+function refreshLanguage() {
+  for (const { text, copy } of localizedStatus.values()) text.data = translate(...copy);
+  const retry = el('retry-account-view');
+  if (retry) retry.textContent = translate('重试', 'Retry');
+  if (session?.user?.active) {
+    el('back-workspace').textContent = back === '/history.html'
+      ? translate('返回任务历史', 'Back to task history') : translate('返回工作台', 'Back to workspace');
+    currentUser();
+    if (auditEntries) el('audit-list').replaceChildren(auditRows(auditEntries));
+  } else if (session) {
+    signedOut(session.needsSetup);
+  }
+}
+el('account-language').addEventListener('change', event => {
+  setAccountLocale(event.target.value, { remember: true });
+  refreshLanguage();
+});
+
 async function start() {
   try {
     let oidcError = '';
-    if (query.has('oidc')) {
+    const isOidcCallback = query.has('oidc');
+    if (isOidcCallback) {
       const state = query.get('oidc');
+      setAccountLocale(preferredAccountLocale());
+      setAccountLocale(query.get('locale'), { remember: true });
+      refreshLanguage();
       query.delete('oidc');
+      query.delete('locale');
       const remaining = query.toString();
       history.replaceState(null, '', location.pathname + (remaining ? '?' + remaining : '') + location.hash);
       if (state === 'ready') {
         try {
           const result = await json('/api/auth/oidc/complete', 'POST', {}, false);
           saveBrowserProof(result.browserProof);
+          setAccountLocale(result.locale, { remember: true });
+          refreshLanguage();
           announceChange();
           if (returnTo) { location.replace(back); return; }
         } catch (error) { oidcError = explain(error); }
       } else {
-        oidcError = '统一登录未完成或该身份未获授权，请重试或使用 Voice Studio 密码登录。';
+        oidcError = Object.hasOwn(oidcNotices, state) ? oidcNotices[state] : oidcNotices.failed;
       }
     }
     session = await readSession();
     checkSession = watchSession(session,lockAndReload);
+    el('account-language').hidden = !session.oidcOnly;
+    if (session.oidcOnly && !isOidcCallback) setAccountLocale(preferredAccountLocale());
+    refreshLanguage();
     el('account-loading').hidden=true;
     if (!session.user?.active) {
-      signedOut(session.needsSetup);
       if (oidcError) status('sign-status', oidcError, true);
       else if (query.get('changed') === '1') status('sign-status','密码已更新，请用新密码重新登录。');
       return;
     }
     el('back-workspace').href = back;
-    if (back === '/history.html') el('back-workspace').textContent = '返回任务历史';
     el('signed-in').hidden=false;el('signed-actions').hidden=false;
-    currentUser();
     await refreshView();
   } catch(error) {
     el('account-loading').hidden=false;status('loading-text',explain(error),true);el('reload-account').hidden=false;

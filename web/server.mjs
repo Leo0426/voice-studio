@@ -11,6 +11,7 @@ import { createOpenAISpeech, openaiAudioTypes, openaiUploadLimit, outputTypes } 
 import { createAccessStore } from './backend/access.mjs';
 import { accountDatabase, localSetupCode, setupCodePath } from './backend/setup-code.mjs';
 import { createOidcLogin } from './backend/oidc-login.mjs';
+import { createOidcSessions } from './backend/oidc-sessions.mjs';
 import { accountRoute, sessionToken } from './backend/account-routes.mjs';
 import { historyRequest, runTask, taskLabel } from './backend/task-history.mjs';
 
@@ -135,17 +136,24 @@ const operations = new Map(Object.entries({
 export function createWorkspaceServer({ speech = createSpeechBridge(), openai = createOpenAISpeech(), live = createLiveStudio(),
   database = accountDatabase(), access, setupCode,
   oidcIssuer = process.env.VOICE_STUDIO_OIDC_ISSUER, oidcClientId = process.env.VOICE_STUDIO_OIDC_CLIENT_ID,
-  oidcSecretFile = process.env.VOICE_STUDIO_OIDC_SECRET_FILE,
+  oidcSecretFile = process.env.VOICE_STUDIO_OIDC_SECRET_FILE, oidcConnect,
   desktop = process.env.VOICE_STUDIO_DESKTOP_CHILD === '1', origin = process.env.VOICE_STUDIO_ORIGIN } = {}) {
   const deployed = origin ? new URL(origin) : null;
   if (deployed && (deployed.protocol !== 'https:' || deployed.origin !== origin || desktop)) {
     throw new Error('VOICE_STUDIO_ORIGIN 必须是 NAS 的 HTTPS 源地址。');
   }
-  access ??= createAccessStore({ filename: database });
+  const oidcOnly = [oidcIssuer, oidcClientId, oidcSecretFile].some(Boolean);
+  if (oidcOnly && !(deployed && oidcIssuer && oidcClientId && oidcSecretFile)) {
+    throw new Error('认证中心登录需要 HTTPS 源地址、issuer、客户端 ID 和客户端密钥文件。');
+  }
+  access ??= createAccessStore({ filename: database, oidcIssuer });
+  const oidcSessions = oidcOnly ? createOidcSessions({ access }) : null;
   const oidc = createOidcLogin({ origin: deployed?.origin, issuer: oidcIssuer, clientId: oidcClientId,
-    secretFile: oidcSecretFile, access });
-  if (!setupCode && database === ':memory:') setupCode = randomBytes(16).toString('hex');
-  if (!setupCode && access.status().needsSetup) localSetupCode(database);
+    secretFile: oidcSecretFile, access, sessions: oidcSessions, connect: oidcConnect });
+  if (!oidcOnly) {
+    if (!setupCode && database === ':memory:') setupCode = randomBytes(16).toString('hex');
+    if (!setupCode && access.status().needsSetup) localSetupCode(database);
+  }
   const pendingRequests = new Set();
   const server = createServer((req, res) => {
     const request = handleRequest(req, res);
@@ -173,12 +181,14 @@ export function createWorkspaceServer({ speech = createSpeechBridge(), openai = 
       const token = sessionToken(req);
       if (path.startsWith('/api/')) {
         if (methodMutates(req.method) && req.headers.origin !== base) fail(403, '请求来源无效。');
+        if (path === '/api/health' && req.method === 'GET') return json(res, { app: 'voice-studio' });
+        const logout = path === '/api/auth/logout' && req.method === 'POST';
+        if (oidcSessions && !logout && !path.startsWith('/api/auth/oidc/')) await oidcSessions.check(token);
         const intendedActor = req.headers['x-voice-actor'];
         if (intendedActor && access.requirePermissions(token).user.id !== intendedActor) {
           res.setHeader('X-Voice-Account-Changed', '1');
           fail(409, '当前账号已切换，请刷新后重新操作。');
         }
-        if (path === '/api/health' && req.method === 'GET') return json(res, { app: 'voice-studio' });
         if (path.startsWith('/api/studio/')) {
           const result = await studioRequest({ path, url, req, res, signal: disconnect.signal, access, token, openai, live, readMultipart, readObject });
           if (!res.headersSent && !res.destroyed) json(res, result);
@@ -196,14 +206,14 @@ export function createWorkspaceServer({ speech = createSpeechBridge(), openai = 
           return;
         }
         if (path.startsWith('/api/auth/') || path.startsWith('/api/admin/')) {
-          const result = await accountRoute({ path, req, res, token, access, readObject, secure: Boolean(deployed),
+          const result = await accountRoute({ path, req, res, token, access, readObject, oidcOnly, secure: Boolean(deployed),
             setupCode: () => setupCode ?? localSetupCode(database),
             retireSetupCode: () => {
               // A committed bootstrap is final, even if the stale code file cannot be removed.
               if (!setupCode) try { rmSync(setupCodePath(database), { force: true }); } catch { /* inert after bootstrap */ }
             },
           });
-          if (oidc && path === '/api/auth/session' && req.method === 'GET') result.oidcEnabled = !result.needsSetup;
+          if (logout) oidcSessions?.forget(token);
           return json(res, result);
         }
         if (path === '/api/openai/key' && req.method === 'GET') {
@@ -281,12 +291,17 @@ export function createWorkspaceServer({ speech = createSpeechBridge(), openai = 
     } catch (error) {
       if (!res.destroyed && !res.headersSent) {
         res.statusCode = Number.isInteger(error.status) && error.status >= 400 && error.status < 600 ? error.status : 500;
-        json(res, { error: res.statusCode === 500 ? '本地服务出现错误，请稍后再试。' : error.message });
+        json(res, {
+          error: res.statusCode === 500 ? '本地服务出现错误，请稍后再试。' : error.message,
+          ...(res.statusCode !== 500 && ['expired', 'unavailable'].includes(error.oidcReason) &&
+            { oidcReason: error.oidcReason }),
+        });
       }
     }
   }
   server.once('close', async () => {
     await Promise.allSettled(pendingRequests);
+    oidcSessions?.close();
     access.close();
   });
   return server;

@@ -10,13 +10,16 @@ export interface LoginTransaction {
 export interface Identity {
   issuer: string;
   subject: string;
+  username?: string;
+  locale?: string;
   roles: string[];
   expiresAt: number;
 }
 
 export interface OIDCClient {
-  begin(options?: { silent?: boolean }): Promise<{ url: URL; transaction: LoginTransaction }>;
-  finish(callback: string | URL, transaction: LoginTransaction): Promise<{ subject: string; accessToken: string }>;
+  begin(options?: { silent?: boolean; locale?: string }): Promise<{ url: URL; transaction: LoginTransaction }>;
+  finish(callback: string | URL, transaction: LoginTransaction): Promise<{ subject: string; accessToken: string; refreshToken?: string }>;
+  refresh(refreshToken: string): Promise<{ accessToken: string; refreshToken?: string }>;
   verify(accessToken: string): Promise<Identity>;
 }
 

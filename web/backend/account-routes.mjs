@@ -33,8 +33,13 @@ export function startBrowserSession(req, res, secure, { token, ...state }) {
   return { ...state, browserProof: token.slice(22) };
 }
 
-export async function accountRoute({ path, req, res, token, access, readObject, setupCode, retireSetupCode, secure = false }) {
+const localCredentialPaths = new Set(['/api/auth/login', '/api/auth/bootstrap', '/api/auth/password']);
+
+export async function accountRoute({ path, req, res, token, access, readObject, setupCode, retireSetupCode, secure = false,
+  oidcOnly = false }) {
   const method = req.method;
+  const match = /^\/api\/admin\/(users|roles)(?:\/([A-Za-z0-9_-]+))?$/.exec(path);
+  if (oidcOnly && (localCredentialPaths.has(path) || match)) fail(403, '用户和角色由认证中心管理。');
   if (path === '/api/auth/session' && method === 'GET') return access.status(token);
   if (path === '/api/auth/login' && method === 'POST') {
     const result = await access.login(await readObject(req), req.socket.remoteAddress);
@@ -67,11 +72,10 @@ export async function accountRoute({ path, req, res, token, access, readObject, 
   }
   if (path === '/api/auth/permissions' && method === 'GET') {
     const state = access.status(token);
-    const manages = state.permissions.includes('users.manage') || state.permissions.includes('roles.manage');
+    const manages = !oidcOnly && (state.permissions.includes('users.manage') || state.permissions.includes('roles.manage'));
     return { permissions: PERMISSIONS.map(id => ({ id, label: labels[id] })), roles: manages ? access.listRoles(token) : access.ownRoles(token) };
   }
   if (path === '/api/admin/audit' && method === 'GET') return { entries: access.listAudit(token) };
-  const match = /^\/api\/admin\/(users|roles)(?:\/([A-Za-z0-9_-]+))?$/.exec(path);
   if (match) {
     const [, resource, id] = match;
     const users = resource === 'users';

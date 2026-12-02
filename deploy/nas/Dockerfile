@@ -1,5 +1,6 @@
 ARG VOICE_STUDIO_BASE_IMAGE=node:24-bookworm-slim
 FROM ${VOICE_STUDIO_BASE_IMAGE}
+USER root
 RUN if ! command -v ffmpeg >/dev/null || ! dpkg-query -W python3-venv >/dev/null 2>&1; then \
       apt-get update && apt-get install -y --no-install-recommends ffmpeg python3 python3-venv \
       && rm -rf /var/lib/apt/lists/*; \

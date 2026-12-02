@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101315">
   <title>账号中心 · Voice Studio</title>
-  <link rel="icon" href="/favicon.png" type="image/png">
+  <link rel="icon" href="/favicon.png?v=compass" type="image/png">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/account.css">
   <script type="module" src="/account.js"></script>
@@ -13,10 +13,19 @@
 <body class="account-page">
   <header class="top"><div class="shell account-bar">
     <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>Voice Studio</a>
-    <div class="account-actions" id="signed-actions" hidden><a id="back-workspace" href="/">返回工作台</a><button type="button" id="logout" class="secondary">退出登录</button></div>
+    <div class="account-toolbar">
+      <select id="account-language" aria-label="界面语言" data-en-label="Language" hidden>
+        <option value="zh-CN" lang="zh-CN">简体中文</option>
+        <option value="en" lang="en">English</option>
+      </select>
+      <div class="account-actions" id="signed-actions" hidden>
+        <a id="back-workspace" href="/">返回工作台</a>
+        <button type="button" id="logout" class="secondary" data-en="Sign out">退出登录</button>
+      </div>
+    </div>
   </div></header>
   <main class="shell account-main">
-    <div id="account-loading" class="account-loading"><p id="loading-text" role="status">正在检查登录状态…</p><button type="button" id="reload-account" class="secondary" hidden>重试</button></div>
+    <div id="account-loading" class="account-loading"><p id="loading-text" role="status">正在检查登录状态…</p><button type="button" id="reload-account" class="secondary" data-en="Retry" hidden>重试</button></div>
     <section class="account-login" id="signed-out" aria-labelledby="sign-title" hidden>
       <h1 id="sign-title">登录 Voice Studio</h1><p id="sign-intro"></p>
       <form id="sign-form">
@@ -27,24 +36,25 @@
           <label>本机设置码<input id="setup-code" type="password" autocomplete="off" spellcheck="false"></label>
           <p class="form-help">在 Mac 应用窗口中点「复制首次设置码」，然后粘贴到此处。也可以在运行服务的电脑上执行 <code>npm run setup-code</code> 获取设置码。</p>
         </div>
-        <p class="account-status" id="sign-status" role="status"></p>
-        <button type="submit" class="primary" id="sign-submit">登录</button>
       </form>
+      <p class="account-status" id="sign-status" role="status"></p>
+      <button type="submit" form="sign-form" class="primary" id="sign-submit">登录</button>
       <button type="button" class="secondary" id="sign-oidc" hidden>使用统一账号登录</button>
     </section>
     <section id="signed-in" class="account-center" hidden>
-      <header class="account-heading"><div><h1>账号中心</h1><p id="profile-name"></p></div></header>
-      <nav class="account-tabs" id="account-tabs" aria-label="账号中心">
-        <a href="#profile">我的账号</a><a href="/history.html">任务历史</a><a href="#users" hidden>用户管理</a><a href="#roles" hidden>角色权限</a><a href="#openai-key" hidden>OpenAI 密钥</a><a href="#audit" hidden>审计记录</a>
+      <header class="account-heading"><div><h1 data-en="Account center">账号中心</h1><p id="profile-name"></p></div></header>
+      <nav class="account-tabs" id="account-tabs" aria-label="账号中心" data-en-label="Account center">
+        <a href="#profile" data-en="My account">我的账号</a><a href="/history.html" data-en="Task history">任务历史</a><a href="#users" hidden>用户管理</a><a href="#roles" hidden>角色权限</a><a href="#openai-key" data-en="OpenAI key" hidden>OpenAI 密钥</a><a href="#audit" data-en="Audit log" hidden>审计记录</a>
       </nav>
       <p class="account-status" id="account-status" role="status"></p>
       <section class="account-panel" id="panel-profile">
-        <h2>我的角色</h2><div class="role-tags" id="my-roles"></div>
-        <details class="my-access"><summary>查看已授予的权限</summary><ul id="my-permissions"></ul></details>
+        <h2 data-en="My roles">我的角色</h2><div class="role-tags" id="my-roles"></div>
+        <details class="my-access"><summary data-en="View granted permissions">查看已授予的权限</summary><ul id="my-permissions"></ul></details>
         <div id="profile-tools" class="profile-tools" hidden>
-          <a id="profile-voice" href="/?engine=openai#voice-create" hidden>创建自定义声音</a>
+          <a id="profile-voice" href="/?engine=openai#voice-create" data-en="Create a custom voice" hidden>创建自定义声音</a>
         </div>
-        <h2 class="divider-title">修改密码</h2>
+        <p id="profile-keycloak-note" class="form-help" data-en="Manage your account and password in 认证中心." hidden>请在认证中心管理账号和密码。</p>
+        <h2 id="password-heading" class="divider-title">修改密码</h2>
         <form id="password-form" class="password-form">
           <label>当前密码<input id="current-password" type="password" autocomplete="current-password" maxlength="256" required></label>
           <label>新密码<input id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="256" required><small>8 至 128 个字符。</small></label>
@@ -65,14 +75,14 @@
         <h2 id="openai-key-title">OpenAI API Key</h2>
         <p class="account-status" id="key-source" role="status"></p>
         <form class="password-form" id="key-form" autocomplete="off" hidden>
-          <label>新 API Key<input id="key-input" type="password" maxlength="4096" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="粘贴已有的 OpenAI API Key" required></label>
-          <p class="form-help">密钥存储在服务端，授权账号共用此配置。</p>
-          <button id="key-save" type="submit" class="primary">保存密钥</button>
+          <label><span data-en="New API key">新 API Key</span><input id="key-input" type="password" maxlength="4096" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="粘贴已有的 OpenAI API Key" data-en-placeholder="Paste your OpenAI API key" required></label>
+          <p class="form-help" data-en="The server stores this key, and authorized accounts share it.">密钥存储在服务端，授权账号共用此配置。</p>
+          <button id="key-save" type="submit" class="primary" data-en="Save key">保存密钥</button>
         </form>
         <p class="account-status" id="key-status" role="status"></p>
       </section>
       <section class="account-panel" id="panel-audit" hidden>
-        <div class="panel-heading"><h2>审计记录</h2><button type="button" class="secondary" id="refresh-audit">刷新记录</button></div>
+        <div class="panel-heading"><h2 data-en="Audit log">审计记录</h2><button type="button" class="secondary" id="refresh-audit" data-en="Refresh log">刷新记录</button></div>
         <div class="admin-table" id="audit-list"></div>
       </section>
     </section>

@@ -17,7 +17,7 @@ export async function connect({ issuer, clientId, clientSecret, redirectUri, all
   const jwks = createRemoteJWKSet(jwksUrl);
 
   return {
-    async begin({ silent = false } = {}) {
+    async begin({ silent = false, locale } = {}) {
       const transaction = {
         state: oidc.randomState(),
         nonce: oidc.randomNonce(),
@@ -31,6 +31,7 @@ export async function connect({ issuer, clientId, clientSecret, redirectUri, all
         nonce: transaction.nonce,
         code_challenge: await oidc.calculatePKCECodeChallenge(transaction.verifier),
         code_challenge_method: 'S256',
+        ...(locale && { ui_locales: locale }),
         ...(silent && { prompt: 'none' }),
       });
       return { url, transaction };
@@ -49,7 +50,12 @@ export async function connect({ issuer, clientId, clientSecret, redirectUri, all
         pkceCodeVerifier: transaction.verifier,
         idTokenExpected: true,
       });
-      return { subject: tokens.claims().sub, accessToken: tokens.access_token };
+      return { subject: tokens.claims().sub, accessToken: tokens.access_token, refreshToken: tokens.refresh_token };
+    },
+
+    async refresh(refreshToken) {
+      const tokens = await oidc.refreshTokenGrant(config, refreshToken);
+      return { accessToken: tokens.access_token, refreshToken: tokens.refresh_token };
     },
 
     async verify(accessToken) {
@@ -69,6 +75,8 @@ export async function connect({ issuer, clientId, clientSecret, redirectUri, all
       return {
         issuer: payload.iss,
         subject: payload.sub,
+        ...(typeof payload.preferred_username === 'string' && { username: payload.preferred_username }),
+        ...(typeof payload.locale === 'string' && { locale: payload.locale }),
         roles: Array.isArray(roles) ? roles.filter(role => typeof role === 'string') : [],
         expiresAt: payload.exp,
       };

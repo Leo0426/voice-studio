@@ -41,6 +41,24 @@ test('NAS rejects every HTTP origin, including a private IP', () => {
   }
 });
 
+test('Keycloak deployment suppresses local account endpoints and first-owner setup', async t => {
+  const origin = 'https://voice.example.test';
+  const browser = { Host: new URL(origin).host, Origin: origin };
+  const oidcIssuer = 'https://id.example.test/realms/personal';
+  assert.throws(() => createWorkspaceServer({ database: ':memory:', origin, oidcIssuer }), /Keycloak 登录需要/);
+  const dir = await mkdtemp(join(tmpdir(), 'voice-keycloak-account-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const database = join(dir, 'access.sqlite');
+  const http = await listen(t, { database, origin, oidcIssuer, oidcClientId: 'voice-web', oidcSecretFile: '/fixture' });
+  const session = await http('/api/auth/session', 'GET', undefined, null, browser);
+  assert.deepEqual(await session.json(), { oidcOnly: true, oidcEnabled: true, needsSetup: false, user: null, permissions: [] });
+  await assert.rejects(stat(join(dir, 'bootstrap-code')), { code: 'ENOENT' });
+  for (const path of ['/api/auth/login', '/api/auth/bootstrap', '/api/auth/password', '/api/admin/users', '/api/admin/roles']) {
+    assert.equal((await http(path, 'POST', owner, null, browser)).status, 403);
+  }
+  assert.equal((await http('/api/admin/users', 'GET', undefined, null, browser)).status, 403);
+});
+
 test('NAS requires its HTTPS origin and only built-in administrators can inspect or write credentials', async t => {
   const origin = 'https://voice.example.test:14443';
   const browser = { Host: new URL(origin).host, Origin: origin };

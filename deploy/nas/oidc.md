@@ -1,6 +1,6 @@
 # NAS 统一登录
 
-登录入口为 [Voice Studio 账号中心](https://voice-studio.heyonepiece.com/account.html)。账号中心保留用户名密码登录。选择「使用统一账号登录」时，服务端通过 Auth Center SDK 检查授权码、PKCE、state、nonce、令牌签名、issuer、客户端和 `voice-web` 的 `login` 角色。应用随后查找受信的 `(issuer, sub)` 绑定并签发原有的 Voice Studio 会话。用户、权限、声音与任务历史继续按原账号 UUID 管理。
+[Voice Studio 账号中心](https://voice-studio.heyonepiece.com/account.html)使用 Keycloak 登录。Keycloak 的 `personal` realm 管理用户名、密码、MFA 和 Voice Studio 的访问角色。Voice Studio 使用 `(issuer, sub)` 识别登录者，内部 UUID 用于记录个人任务、声音及审计。账号页支持简体中文和英文，登录请求把语言偏好传给 Keycloak，登录后采用 Keycloak 返回的个人语言。
 
 ## NAS 配置
 
@@ -20,25 +20,20 @@ docker compose -p voice-studio --env-file runtime-domain.env \
   -f deploy/nas/compose.yaml -f deploy/nas/compose.oidc.yaml up -d --no-deps --wait app
 ```
 
-## 登记与撤回
+## 授权和数据迁移
 
-1. 通过可信的人工流程确认 Keycloak 用户和现有 Voice Studio 用户属于同一人。用 Auth Center 的 NAS 私有管理命令查到准确 Keycloak subject，并给该身份分配 `voice-web/login`。在 Voice Studio 管理员界面的用户资料或受限运维数据库中确认本地账号 UUID。
-2. 从 NAS 执行绑定。原账号可以拥有业务角色，也可以没有角色。用户名相同、邮箱相同及首次登录都不会创建绑定。
+- 在 Keycloak 的 `personal` realm 为用户授予 `voice-web` 的 `login` 角色。首次成功登录自动建立该身份的 Voice Studio 记录。同一个主体再次登录继续使用原来的记录。
+- `voice-web/admin` 授予 Voice Studio 管理权限，`voice-web/auditor` 授予审计查看权限。只有 `login` 时使用成员权限。当会话达到 60 秒复核间隔时，下一个受保护请求会刷新并验证 Keycloak 令牌。撤权、降权、账号停用或 Keycloak 会话失效时须重新登录。刷新凭据仅保存在内存，应用重启后须重新登录。Keycloak 暂不可用时，需要复核的请求返回 503。
+- 若要保留某个用户的旧任务和声音，需先确认两边身份归属，再用旧 UUID 明确登记。用户名或邮箱相同不会自动关联。选择新账号时，旧数据仍保存在原 UUID 下。
 
-   ```sh
-   docker exec voice-studio-app-1 node scripts/oidc-accounts.mjs bind <keycloak-sub> <voice-studio-user-id>
-   docker exec voice-studio-app-1 node scripts/oidc-accounts.mjs list
-   ```
-
-3. 立即撤回时，先执行下方解绑命令，再按需撤回 Keycloak 角色。解绑同步撤销该身份在 Voice Studio 的统一登录会话，密码会话仍可使用。Keycloak 角色在每次新登录时检查。应用退出只关闭 Voice Studio 会话，Keycloak 仍可为下一次登录提供现有的统一会话。
-
-   ```sh
-   docker exec voice-studio-app-1 node scripts/oidc-accounts.mjs unbind <keycloak-sub>
-   ```
+```sh
+docker exec voice-studio-app-1 node scripts/oidc-accounts.mjs bind <keycloak-sub> <voice-studio-user-id>
+docker exec voice-studio-app-1 node scripts/oidc-accounts.mjs list
+```
 
 ## 备份和回滚
 
-发布前用 SQLite 在线备份接口备份 `access.sqlite`，运行 `PRAGMA integrity_check`，并保护该备份和旧发行目录配置。仅关闭统一登录时，用新镜像和基础 Compose 启动，省略统一登录覆盖文件。回退整个应用时，从旧发行目录用原环境和镜像重建原 `voice-studio` 项目中的 `app`，保持所挂载的数据目录。账号库的新增 OIDC 表与旧版本兼容。只在数据损坏时按事故处理步骤恢复 SQLite 备份，以保留切换后产生的数据。
+发布前用 SQLite 在线备份接口备份 `access.sqlite`，运行 `PRAGMA integrity_check`，并保护该备份和旧发行目录配置。回退整个应用时，从旧发行目录用原环境和镜像重建原 `voice-studio` 项目中的 `app`，保持所挂载的数据目录。账号库新增的 OIDC 记录与旧版本存储兼容。回退前撤销现有 OIDC 会话，避免旧版本从历史本地角色解释这些会话。只在数据损坏时按事故处理步骤恢复 SQLite 备份，以保留切换后产生的数据。
 
 ## 生产验收记录
 

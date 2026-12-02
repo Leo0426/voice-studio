@@ -16,6 +16,13 @@ const builtins = [
   ['member', '成员', ['tts.local', 'stt.local', 'tts.openai', 'stt.openai']],
   ['auditor', '审计员', ['audit.read']],
 ];
+const oidcPermissions = new Map(builtins.map(([id, , permissions]) =>
+  [id, permissions.filter(permission => permission !== 'users.manage' && permission !== 'roles.manage').sort()]));
+
+function projectedOidcRole(roles) {
+  return roles.includes('admin') ? 'admin' : roles.includes('auditor') ? 'auditor' : 'member';
+}
+
 const derive = promisify(scrypt);
 const throttleWindow = 10 * 60 * 1000;
 const maxFailures = 5;
@@ -57,7 +64,7 @@ function checkedPermissions(value) {
   return names;
 }
 
-export function createAccessStore({ filename = accountDatabase(), now = Date.now } = {}) {
+export function createAccessStore({ filename = accountDatabase(), now = Date.now, oidcIssuer } = {}) {
   if (filename !== ':memory:') {
     mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
     closeSync(openSync(filename, 'a', 0o600));
@@ -134,6 +141,12 @@ export function createAccessStore({ filename = accountDatabase(), now = Date.now
         FOREIGN KEY(issuer,subject) REFERENCES oidc_bindings(issuer,subject) ON DELETE CASCADE
       );
       CREATE INDEX IF NOT EXISTS oidc_sessions_by_binding ON oidc_sessions(issuer,subject);
+      CREATE TABLE IF NOT EXISTS oidc_profiles (
+        issuer TEXT NOT NULL, subject TEXT NOT NULL, username TEXT NOT NULL,
+        role_id TEXT NOT NULL CHECK(role_id IN ('admin','auditor','member')),
+        PRIMARY KEY(issuer,subject),
+        FOREIGN KEY(issuer,subject) REFERENCES oidc_bindings(issuer,subject) ON DELETE CASCADE
+      );
       CREATE TABLE IF NOT EXISTS login_limits (
         bucket TEXT PRIMARY KEY, started INTEGER NOT NULL, attempts INTEGER NOT NULL
       );
@@ -187,11 +200,40 @@ export function createAccessStore({ filename = accountDatabase(), now = Date.now
 
   function needsSetup() { return !statement('SELECT 1 FROM users LIMIT 1').get(); }
 
+  function oidcSession(token) {
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
+    return statement(`SELECT s.user_id, b.subject, p.username, p.role_id
+      FROM sessions s JOIN oidc_sessions o ON o.token_hash=s.token_hash
+      JOIN oidc_bindings b ON b.issuer=o.issuer AND b.subject=o.subject AND b.user_id=s.user_id
+      JOIN oidc_profiles p ON p.issuer=b.issuer AND p.subject=b.subject
+      WHERE s.token_hash=? AND s.expires>? AND b.issuer=?`).get(digest(token), now(), oidcIssuer);
+  }
+
+  function oidcSessionMatches(token, identity) {
+    const session = oidcSession(token);
+    return Boolean(session && identity.issuer === oidcIssuer && identity.subject === session.subject &&
+      Array.isArray(identity.roles) && identity.roles.includes('login') &&
+      projectedOidcRole(identity.roles) === session.role_id);
+  }
+
+  function revokeOidcSession(token) {
+    const hash = digest(token);
+    statement('DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM oidc_sessions WHERE token_hash=? AND issuer=?)')
+      .run(hash, oidcIssuer);
+  }
+
   function status(token) {
     return readSnapshot(() => {
+      if (oidcIssuer) {
+        const profile = oidcSession(token);
+        const user = profile ? { id: profile.user_id, username: profile.username, active: true, roleIds: [profile.role_id] } : null;
+        const permissions = user ? [...oidcPermissions.get(profile.role_id)] : [];
+        return { oidcOnly: true, oidcEnabled: true, needsSetup: false, user, permissions };
+      }
       const session = typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token)
         ? statement(`SELECT s.user_id FROM sessions s JOIN users u ON u.id=s.user_id
-            WHERE s.token_hash=? AND s.expires>? AND u.active=1`).get(digest(token), now()) : null;
+            WHERE s.token_hash=? AND s.expires>? AND u.active=1
+            AND NOT EXISTS (SELECT 1 FROM oidc_sessions o WHERE o.token_hash=s.token_hash)`).get(digest(token), now()) : null;
       const user = session ? userFor(session.user_id) : null;
       return { needsSetup: user ? false : needsSetup(), user, permissions: user ? permissionsForUser(user.id) : [] };
     });
@@ -236,12 +278,15 @@ export function createAccessStore({ filename = accountDatabase(), now = Date.now
     });
   }
 
-  function newSession(user) {
+  function newSession(user, identity) {
     const token = randomBytes(32).toString('base64url');
+    const tokenHash = digest(token);
     const time = now();
     statement('DELETE FROM sessions WHERE expires<=?').run(time);
     statement('INSERT INTO sessions(token_hash,user_id,expires) VALUES (?,?,?)')
-      .run(digest(token), user.id, time + SESSION_TTL_SECONDS * 1000);
+      .run(tokenHash, user.id, time + SESSION_TTL_SECONDS * 1000);
+    if (identity) statement('INSERT INTO oidc_sessions(token_hash,issuer,subject) VALUES (?,?,?)')
+      .run(tokenHash, identity.issuer, identity.subject);
     return { token, ...status(token) };
   }
 
@@ -269,24 +314,45 @@ export function createAccessStore({ filename = accountDatabase(), now = Date.now
     return transaction(() => {
       const current = oidcBinding(issuer, subject);
       if (!current) return false;
-      statement('DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM oidc_sessions WHERE issuer=? AND subject=?)')
-        .run(issuer, subject);
+      revokeOidcSessions(issuer, subject);
       statement('DELETE FROM oidc_bindings WHERE issuer=? AND subject=?').run(issuer, subject);
       audit(operator, 'oidc.unbound', userFor(current.user_id), { issuer, subject });
       return true;
     });
   }
 
-  function loginWithOidc(issuer, subject) {
+  function revokeOidcSessions(issuer, subject) {
+    statement('DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM oidc_sessions WHERE issuer=? AND subject=?)')
+      .run(issuer, subject);
+  }
+
+  function loginWithOidc({ issuer, subject, username, roles }) {
+    if (!oidcIssuer || issuer !== oidcIssuer || typeof subject !== 'string' || !subject ||
+        !Array.isArray(roles) || !roles.includes('login')) {
+      reject(403, '该统一身份没有 Voice Studio 登录权限。');
+    }
     return transaction(() => {
       const binding = oidcBinding(issuer, subject);
-      const user = binding && userFor(binding.user_id);
-      if (!user?.active) reject(403, '该统一身份尚未绑定可用的 Voice Studio 账号。');
+      const id = binding?.user_id ?? randomUUID();
+      const profile = binding && statement('SELECT username,role_id FROM oidc_profiles WHERE issuer=? AND subject=?').get(issuer, subject);
+      const nameFromToken = typeof username === 'string' && username.trim() &&
+        [...username].length <= 128 && !/[\p{Cc}\p{Cf}]/u.test(username);
+      const displayName = nameFromToken ? username :
+        profile?.username ?? (binding ? userFor(id).username : '认证中心 ' + id.slice(0, 8));
+      const roleId = projectedOidcRole(roles);
+      if (!binding) {
+        // The internal owner row has no usable local password and is never matched by username.
+        statement('INSERT INTO users(id,username,name_key,salt,pass_hash,active) VALUES (?,?,?,?,?,1)')
+          .run(id, displayName, 'oidc:' + id, randomBytes(16), randomBytes(32));
+        statement('INSERT INTO oidc_bindings(issuer,subject,user_id) VALUES (?,?,?)').run(issuer, subject, id);
+      }
+      if (profile?.role_id !== roleId) revokeOidcSessions(issuer, subject);
+      statement(`INSERT INTO oidc_profiles(issuer,subject,username,role_id) VALUES (?,?,?,?)
+        ON CONFLICT(issuer,subject) DO UPDATE SET username=excluded.username,role_id=excluded.role_id`)
+        .run(issuer, subject, displayName, roleId);
+      const user = { id, username: displayName };
       audit(user, 'oidc.login', user);
-      const session = newSession(user);
-      statement('INSERT INTO oidc_sessions(token_hash,issuer,subject) VALUES (?,?,?)')
-        .run(digest(session.token), issuer, subject);
-      return session;
+      return newSession(user, { issuer, subject });
     });
   }
 
@@ -471,7 +537,13 @@ export function createAccessStore({ filename = accountDatabase(), now = Date.now
   }
 
   function ownRoles(token) {
-    return readSnapshot(() => requirePermissions(token).user.roleIds.map(roleFor));
+    return readSnapshot(() => {
+      const { user, permissions } = requirePermissions(token);
+      return user.roleIds.map(id => {
+        const role = roleFor(id);
+        return oidcIssuer ? { ...role, permissions, effectivePermissions: permissions, parentIds: [] } : role;
+      });
+    });
   }
 
   function writePermissions(roleId, permissions) {
@@ -589,7 +661,7 @@ export function createAccessStore({ filename = accountDatabase(), now = Date.now
         .run(voice.id, voice.name, voice.prompt, ownerId);
     },
     status, requirePermissions, beginOperation, bootstrap, login, logout, changePassword, listUsers, createUser, updateUser, deleteUser,
-    bindOidc, unbindOidc, loginWithOidc,
+    bindOidc, unbindOidc, loginWithOidc, oidcSessionMatches, revokeOidcSession,
     listOidc: issuer => statement('SELECT subject, user_id AS userId FROM oidc_bindings WHERE issuer=? ORDER BY user_id').all(issuer),
     listRoles, ownRoles, createRole, updateRole, deleteRole, listAudit, close: () => db.close(),
   };
