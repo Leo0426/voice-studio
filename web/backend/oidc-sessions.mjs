@@ -30,7 +30,7 @@ export function createOidcSessions({ access, now = Date.now }) {
       throw unavailable();
     }
     credentials.set(token, {
-      refreshToken, client, checkAt: nextCheck(identity, time),
+      refreshToken, client, subject: identity.subject, checkAt: nextCheck(identity, time),
       expiresAt: time + SESSION_TTL_SECONDS * 1000, retryAt: 0,
     });
   }
@@ -43,7 +43,7 @@ export function createOidcSessions({ access, now = Date.now }) {
   async function refresh(token, entry) {
     let identity;
     try {
-      const tokens = await entry.client.refresh(entry.refreshToken);
+      const tokens = await entry.client.refresh(entry.refreshToken, entry.subject);
       if (credentials.get(token) !== entry) return;
       // 令牌端点可能轮换凭据。即使公钥查询暂时失败，重试也使用新凭据。
       entry.refreshToken = tokens.refreshToken || entry.refreshToken;

@@ -49,7 +49,7 @@ function storePending(entries, value) {
 
 async function connectClient({ issuer, clientId, secretFile, redirectUri }) {
   const [{ connect }, secret] = await Promise.all([import('@auth-center/oidc'), readFile(secretFile, 'utf8')]);
-  return connect({ issuer, clientId, clientSecret: secret.trim(), redirectUri });
+  return connect({ issuer, clientId, clientSecret: secret.trim(), redirectUri, requireVerifiedEmail: true });
 }
 
 export function createOidcLogin({ origin, issuer, clientId, secretFile, access, sessions, connect = connectClient }) {

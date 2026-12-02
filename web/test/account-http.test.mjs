@@ -45,7 +45,7 @@ test('Keycloak deployment suppresses local account endpoints and first-owner set
   const origin = 'https://voice.example.test';
   const browser = { Host: new URL(origin).host, Origin: origin };
   const oidcIssuer = 'https://id.example.test/realms/personal';
-  assert.throws(() => createWorkspaceServer({ database: ':memory:', origin, oidcIssuer }), /Keycloak 登录需要/);
+  assert.throws(() => createWorkspaceServer({ database: ':memory:', origin, oidcIssuer }), /认证中心登录需要/);
   const dir = await mkdtemp(join(tmpdir(), 'voice-keycloak-account-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const database = join(dir, 'access.sqlite');

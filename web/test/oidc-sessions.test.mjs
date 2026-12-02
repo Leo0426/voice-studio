@@ -33,7 +33,8 @@ test('Keycloak refresh shares in-flight requests, rotates credentials and reject
   const refreshed = [];
   let verified = initial;
   const client = {
-    async refresh(refreshToken) {
+    async refresh(refreshToken, expectedSubject) {
+      assert.equal(expectedSubject, admin.subject);
       refreshed.push(refreshToken);
       if (refreshToken === 'initial') return pending.promise;
       return { accessToken: 'second-proof' };

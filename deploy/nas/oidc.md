@@ -40,3 +40,5 @@ docker exec voice-studio-app-1 node scripts/oidc-accounts.mjs list
 2026-11-29 发布 `voice-studio-nas:oidc-30977e4`，保留旧镜像 `voice-studio-nas:studio-be07df77d5bf`。切换前生成并校验在线备份 `/volume1/docker/voice-studio/data/backups/pre-oidc.JLVjDv/access.sqlite`。在隔离容器中确认生产新镜像的 issuer、回调和 PKCE，随后用旧镜像读取经过迁移的备份副本。切换后对照生产账号、角色、审计、声音和任务历史表，发布前的记录均保留，SQLite 完整性及外键检查通过。
 
 用两个独立浏览器会话验证密码登录、Keycloak 回调、授权与绑定、历史及附件访问和解绑。绑定前，同名 Keycloak 身份仍被拒绝。真实用户仍使用原权限和账号 ID。测试身份及测试任务已从两端清理，当前无正式用户绑定。
+
+统一运维入口为 DS920 的 `/volume1/docker/auth-center/deploy/ds920/admin.sh`。使用 `app-role inspect EMAIL voice-web` 查看直接和有效角色，用 `app-role grant|revoke EMAIL voice-web ROLE SUBJECT` 调整已核实用户。此版本要求中心把 `email_verified` 同时写入 ID token 和 access token，刷新时也检查绑定的 subject。
