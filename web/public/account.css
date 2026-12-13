@@ -4,7 +4,7 @@
 #account-language {min-height:37px;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--well);font-size:14px}
 .account-actions a {font-size:14px;text-decoration:none}
 .account-main {padding-block:clamp(28px,6vw,70px) 50px}
-.account-loading,.account-login {max-width:425px;margin:clamp(16px,5vh,54px) auto;padding:clamp(20px,3vw,32px);background:var(--card);border:1px solid var(--line);border-radius:var(--radius)}
+.account-loading {max-width:425px;margin:clamp(16px,5vh,54px) auto;padding:clamp(20px,3vw,32px);background:var(--card);border:1px solid var(--line);border-radius:var(--radius)}
 .account-login h1,.account-heading h1 {margin:0;letter-spacing:-.04em;font-size:clamp(26px,4vw,40px);line-height:1.25}
 #sign-intro,.account-heading p,.form-help,.account-page small {color:var(--muted)}
 #sign-intro,.account-heading p {margin-top:10px}
@@ -52,3 +52,126 @@
 .account-page .destructive {background:#e9a299;color:#261610}
 @media(max-width:620px){.account-bar{min-height:60px;flex-wrap:wrap;padding-block:10px}.account-toolbar{gap:9px}.account-tabs{gap:15px}.account-main{width:calc(100% - 24px)}.admin-table td,.admin-table th{padding-inline:6px}.admin-table table{min-width:470px}.account-actions{gap:9px}.account-actions a{font-size:13px}.account-page .brand{font-size:19px}}
 .account-page #edit-fields>label.choice-item {display:flex;align-items:center;gap:8px}
+
+/* Signed-out studio */
+.account-main:has(.account-login:not([hidden])) {
+  display:grid;
+  align-items:center;
+  min-height:calc(100svh - 69px);
+  padding-block:42px;
+}
+.account-login {
+  display:grid;
+  grid-template-columns:minmax(0, 1.85fr) minmax(310px, 1fr);
+  align-items:center;
+  gap:clamp(42px,7vw,110px);
+  width:100%;
+  margin:0;
+}
+.login-controls {padding-right:clamp(0px,2vw,30px)}
+.login-controls h1 {font:650 clamp(28px,2.4vw,36px)/1.25 "Helvetica Neue",system-ui,sans-serif}
+.login-controls #sign-intro {line-height:1.8;margin:14px 0 24px}
+.login-controls .primary,.login-controls .secondary {min-height:49px;font-size:16px;border-radius:8px}
+.login-controls .primary::after {content:"";width:8px;height:8px;transform:rotate(45deg);border:solid currentColor;border-width:2px 2px 0 0;margin-left:6px}
+.login-controls input {min-height:46px;font-size:16px}
+.login-controls #sign-submit {margin-top:24px}
+.studio-scene {
+  --lin:#ffca82;
+  --lane:clamp(48px,4.8vw,70px);
+  --yu:#96dbcd;
+  --rain:#a3b9f7;
+  --inset:clamp(26px,3.1vw,48px);
+  overflow:hidden;
+  border-radius:20px;
+  border:1px solid #ffffff1f;
+  background:linear-gradient(0deg,#16191b 36%,transparent 71%),
+    linear-gradient(90deg,#171615 2%,#171615eb 29%,transparent 78%),
+    url('/studio-microphone.png') right top/auto 81% no-repeat,#171615;
+  box-shadow:0 28px 70px #0003;
+}
+.scene-script {padding:var(--inset)}
+.scene-label {color:var(--accent);font:600 13px/1.4 var(--mono);letter-spacing:.12em}
+.scene-label::before {content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin:0 10px 2px 0;background:currentColor;box-shadow:0 0 12px #ffbe72aa}
+.scene-title {font-size:clamp(40px,4.3vw,66px);font-weight:650;letter-spacing:-.04em;line-height:1.2;margin:18px 0 32px}
+.scene-script p {display:flex;gap:18px;align-items:center;font-size:clamp(15px,1.3vw,19px);margin-top:12px;text-shadow:0 2px 6px #000}
+.scene-script b {font-size:.83em;font-weight:550;color:var(--lin);min-width:2em}
+.scene-script p+p b {color:var(--yu)}
+.scene-mix {
+  display:flex;
+  align-items:end;
+  padding:0 var(--inset) var(--inset);
+  font:12px/1 var(--mono);
+}
+.mix-labels {padding-right:20px}
+.mix-labels,.mix-tracks {display:grid;gap:8px}
+.mix-labels span,.mix-lane {height:var(--lane);display:flex;align-items:center}
+.mix-labels span:first-child,.mix-lane:nth-child(2) {color:var(--lin)}
+.mix-labels span:nth-child(2),.mix-lane:nth-child(3) {color:var(--yu)}
+.mix-labels span:last-child,.mix-lane:nth-child(4) {color:var(--rain)}
+.mix-tracks {flex:1;position:relative}
+.mix-ruler {
+  display:flex;
+  justify-content:space-between;
+  height:32px;
+  color:var(--muted);
+  background:repeating-linear-gradient(90deg,#ffffff42 0 1px,transparent 1px 2.5%) left bottom/100% 6px no-repeat;
+}
+.mix-lane {
+  background:repeating-linear-gradient(90deg,#ffffff0d 0 1px,transparent 1px 12.5%),#ffffff06;
+  border-radius:5px;
+}
+.mix-clip {
+  height:var(--lane);
+  width:100%;
+  border:1px solid color-mix(in srgb,currentColor 35%,transparent);
+  background:color-mix(in srgb,currentColor 12%,transparent);
+  border-radius:5px;
+  padding:2px 4px;
+}
+.mix-clip svg {display:block;width:100%;height:100%;overflow:hidden}
+.mix-lane:nth-child(2) .mix-clip {margin-left:4%;width:39%}
+.mix-lane:nth-child(3) .mix-clip {margin-left:48%;width:47%}
+.mix-head {position:absolute;inset:25px auto -5px 62%;width:1px;background:#fff;box-shadow:0 0 6px #fff6}
+.mix-head::before {content:"";position:absolute;left:-5px;top:-6px;width:11px;height:12px;background:white;clip-path:polygon(0 0,100% 0,100% 54%,50% 100%,0 54%)}
+@media(prefers-reduced-motion:no-preference) {
+  .mix-head {animation:cue 4.8s linear}
+  .mix-lane:nth-child(2) svg {animation:voice-level 3.12s linear .16s}
+  .mix-lane:nth-child(3) svg {animation:voice-level 1.12s linear 3.68s}
+  @keyframes voice-level {
+    5%,95% {filter:brightness(1.24) drop-shadow(0 0 3px currentColor)}
+  }
+  @keyframes cue {from {left:2%}}
+}
+@media(max-width:860px) {
+  .account-login {grid-template-columns:100%;max-width:560px;margin-inline:auto;gap:32px}
+  .login-controls {padding:0 8px}
+  .account-main:has(.account-login:not([hidden])) {padding-block:24px}
+  .scene-title {margin:10px 0 18px}
+}
+@media(max-width:620px), (max-width:860px) and (max-height:950px) {
+  .account-main:has(.account-login:not([hidden])) {padding-block:16px 28px;width:calc(100% - 32px)}
+  .account-login {gap:24px}
+  .studio-scene {--inset:18px;--lane:34px;border-radius:14px;background-size:auto,auto,auto 73%}
+  .scene-title {font-size:32px;margin:9px 0 14px}
+  .scene-label,.scene-mix {font-size:10px}
+  .scene-script p {font-size:13px;gap:10px;margin-top:5px}
+  .mix-labels {padding-right:10px}
+  .mix-labels,.mix-tracks {gap:4px}
+  .mix-ruler {height:24px}
+  .mix-head {top:18px}
+  .login-controls #sign-intro {font-size:14px;margin:8px 0}
+  .login-controls h1 {font-size:25px}
+  .login-controls #sign-submit {margin-top:16px}
+}
+
+@media(max-width:860px) and (max-height:760px) {
+  .account-login {gap:16px}
+  .studio-scene {--inset:12px;--lane:22px}
+  .scene-title {font-size:25px;margin:4px 0}
+  .login-controls #sign-form>label {margin-top:8px;gap:3px}
+  .login-controls input,.login-controls .primary {min-height:42px}
+}
+@media(max-width:860px) and (max-height:640px) {
+  .scene-script p,.login-controls:has(#bootstrap-fields[hidden]):has(#sign-oidc[hidden]) #sign-intro {display:none}
+  .studio-scene {--lane:17px}
+}

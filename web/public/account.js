@@ -394,10 +394,11 @@ function signedOut(needsSetup) {
   el('sign-password').minLength = needsSetup ? 8 : 1;
   el('sign-password').autocomplete = needsSetup ? 'new-password' : 'current-password';
   el('sign-title').textContent = needsSetup ? '创建首个管理员' : translate('登录 Voice Studio', 'Sign in to Voice Studio');
-  el('sign-intro').textContent = oidcOnly ? translate('请使用认证中心账号登录。新用户验证邮箱后即可使用 Voice Studio。', 'Sign in with your 认证中心 account. New users can use Voice Studio after verifying their email.')
+  el('sign-intro').textContent = oidcOnly ? translate('新用户验证邮箱后即可进入工作台。', 'Verify your email before signing in for the first time.')
     : needsSetup ? '为这台设备创建管理员账号，密码为 8 至 128 个字符。' : '使用管理员分配的用户名和密码登录。';
   el('sign-submit').textContent = needsSetup ? '创建管理员并登录' : '登录';
   el('signed-out').hidden=false;
+  if (!document.querySelector('.mix-clip svg')) drawSceneTracks();
 }
 el('sign-oidc').addEventListener('click', async () => {
   const button = el('sign-oidc');
@@ -532,3 +533,39 @@ window.addEventListener('pagehide',event=>{
   if(event.persisted){el('signed-in').hidden=true;el('signed-out').hidden=true;el('signed-actions').hidden=true;}
 });
 void start();
+
+// Decorative, synthetic samples only. Each envelope follows a spoken phrase.
+function drawSceneTracks() {
+  const phrases = [
+    [0, .58, .91, .1, .73, .24, .62, .88, .19, .78, .37, .12, .49, .26, 0],
+    [0, .42, .87, .21, .46, .05, 0, .67, .36, .94, .19, .75, .52, .16, .64, .38, .08, 0],
+  ];
+  let seed = 174;
+  function noise() {
+    seed = seed * 16807 % 2147483647;
+    return seed / 2147483647;
+  }
+  document.querySelectorAll('.mix-clip').forEach((clip, index) => {
+    const phrase = phrases[index];
+    const width = phrase ? 300 : 720;
+    let path = '';
+    for (let x = 0; x < width; x++) {
+      let amplitude = .28 + .09 * Math.sin(x / 29);
+      if (phrase) {
+        const t = x / width * (phrase.length - 1);
+        const i = Math.floor(t);
+        amplitude = phrase[i] + (phrase[i + 1] - phrase[i]) * (t - i);
+      }
+      const peak = amplitude * (12 + 36 * noise());
+      path += `M${x} ${50 - Math.round(peak)}V${50 + Math.round(peak * (.5 + .6 * noise()))}`;
+    }
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', `0 0 ${width} 100`);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    const wave = document.createElementNS(svg.namespaceURI, 'path');
+    wave.setAttribute('d', path);
+    wave.setAttribute('stroke', 'currentColor');
+    svg.append(wave);
+    clip.append(svg);
+  });
+}

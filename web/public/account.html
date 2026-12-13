@@ -27,19 +27,41 @@
   <main class="shell account-main">
     <div id="account-loading" class="account-loading"><p id="loading-text" role="status">正在检查登录状态…</p><button type="button" id="reload-account" class="secondary" data-en="Retry" hidden>重试</button></div>
     <section class="account-login" id="signed-out" aria-labelledby="sign-title" hidden>
-      <h1 id="sign-title">登录 Voice Studio</h1><p id="sign-intro"></p>
-      <form id="sign-form">
-        <label>用户名<input id="sign-name" name="username" autocomplete="username" maxlength="128" required></label>
-        <label>密码<input id="sign-password" name="password" type="password" autocomplete="current-password" maxlength="256" required></label>
-        <div id="bootstrap-fields" hidden>
-          <label>确认密码<input id="confirm-password" type="password" autocomplete="new-password" maxlength="256"></label>
-          <label>本机设置码<input id="setup-code" type="password" autocomplete="off" spellcheck="false"></label>
-          <p class="form-help">在 Mac 应用窗口中点「复制首次设置码」，然后粘贴到此处。也可以在运行服务的电脑上执行 <code>npm run setup-code</code> 获取设置码。</p>
+      <div class="studio-scene" aria-hidden="true">
+        <div class="scene-script">
+          <div class="scene-label" data-en="MULTI-VOICE DUBBING  /  DEMO">多角色配音 · 示例</div>
+          <div class="scene-title" data-en="Midnight Call">雨夜来电</div>
+          <p><b data-en="Lin">林夏</b><span data-en="Can you hear the rain?">你听见雨声了吗？</span></p>
+          <p><b data-en="Yu">阿屿</b><span data-en="Yes. I’m just downstairs.">听见了，我就在楼下。</span></p>
         </div>
-      </form>
-      <p class="account-status" id="sign-status" role="status"></p>
-      <button type="submit" form="sign-form" class="primary" id="sign-submit">登录</button>
-      <button type="button" class="secondary" id="sign-oidc" hidden>使用统一账号登录</button>
+        <div class="scene-mix">
+          <div class="mix-labels">
+            <span data-en="Lin">林夏</span><span data-en="Yu">阿屿</span><span data-en="Rain">雨声</span>
+          </div>
+          <div class="mix-tracks">
+            <div class="mix-ruler"><span>00:00</span><span>00:02</span><span>00:04</span><span>00:06</span><span>00:08</span></div>
+            <div class="mix-lane"><div class="mix-clip"></div></div>
+            <div class="mix-lane"><div class="mix-clip"></div></div>
+            <div class="mix-lane"><div class="mix-clip"></div></div>
+            <div class="mix-head"></div>
+          </div>
+        </div>
+      </div>
+      <div class="login-controls">
+        <h1 id="sign-title">登录 Voice Studio</h1><p id="sign-intro"></p>
+        <form id="sign-form">
+          <label>用户名<input id="sign-name" name="username" autocomplete="username" maxlength="128" required></label>
+          <label>密码<input id="sign-password" name="password" type="password" autocomplete="current-password" maxlength="256" required></label>
+          <div id="bootstrap-fields" hidden>
+            <label>确认密码<input id="confirm-password" type="password" autocomplete="new-password" maxlength="256"></label>
+            <label>本机设置码<input id="setup-code" type="password" autocomplete="off" spellcheck="false"></label>
+            <p class="form-help">在 Mac 应用窗口中点「复制首次设置码」，然后粘贴到此处。也可以在运行服务的电脑上执行 <code>npm run setup-code</code> 获取设置码。</p>
+          </div>
+        </form>
+        <p class="account-status" id="sign-status" role="status"></p>
+        <button type="submit" form="sign-form" class="primary" id="sign-submit">登录</button>
+        <button type="button" class="secondary" id="sign-oidc" hidden>使用统一账号登录</button>
+      </div>
     </section>
     <section id="signed-in" class="account-center" hidden>
       <header class="account-heading"><div><h1 data-en="Account center">账号中心</h1><p id="profile-name"></p></div></header>
