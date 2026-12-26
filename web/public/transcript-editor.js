@@ -14,22 +14,64 @@ export function validateTranscript(rows, timed) {
   }
 }
 
+const entities = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'", nbsp: '\u00a0', lrm: '\u200e', rlm: '\u200f' };
+
+function decodeText(value) {
+  return value.replace(/&(lt|gt|amp|quot|apos|nbsp|lrm|rlm|#\d{1,7}|#x[\da-fA-F]{1,6});/g, (raw, name) => {
+    if (name[0] !== '#') return entities[name];
+    const code = name[1] === 'x' ? parseInt(name.slice(2), 16) : Number(name.slice(1));
+    return code && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : raw;
+  });
+}
+
+// 按原始标签分段后才解码转义字符，避免把正文里的 &lt;v …&gt; 误当成角色。
+function cueRows(source, start, end, index) {
+  const rows = [];
+  let speaker = '', text = '', from = 0, inRubyText = false;
+  function flush() {
+    const value = decodeText(text).trim();
+    text = '';
+    if (!value) return;
+    const role = !speaker && /^([^：\n]{1,128})：(.+)$/s.exec(value);
+    rows.push({ start, end, speaker: speaker || role?.[1]?.trim() || '', text: role?.[2] ?? value });
+  }
+  for (const token of source.matchAll(/<([^<>\n]+)>/g)) {
+    if (!inRubyText) text += source.slice(from, token.index);
+    from = token.index + token[0].length;
+    const tag = token[1].trim();
+    if (tag === 'rt' || tag === '/rt') { inRubyText = tag === 'rt'; continue; }
+    if (inRubyText) continue;
+    const voice = /^v(?:\.[^\s]+)?\s+(.+)$/.exec(tag);
+    if (voice || tag === '/v') {
+      flush();
+      speaker = voice ? decodeText(voice[1]).trim() : '';
+      if (speaker.length > 128) throw new Error('第 ' + index + ' 段的说话人名称过长。');
+    } else if (/^br\s*\/?$/i.test(tag)) text += '\n';
+    else if (!/^\/?(?:b|u|i|c|font|ruby|lang)(?:[\s.].*)?$/i.test(tag) &&
+             !/^(?:\d{2,}:)?\d{2}:\d{2}\.\d{3}$/.test(tag)) text += token[0];
+  }
+  if (!inRubyText) text += source.slice(from);
+  flush();
+  if (!rows.length) throw new Error('第 ' + index + ' 段文字不能为空。');
+  return rows;
+}
+
 export function importSubtitles(source) {
-  const blocks = source.replace(/^\uFEFF/, '').trim().split(/\r?\n[ \t]*\r?\n+/);
-  if (/^WEBVTT(?:\s|$)/.test(blocks[0])) blocks.shift();
+  const blocks = source.trim().replace(/\r\n?/g, '\n').split(/\n[ \t]*\n+/);
+  const vtt = /^WEBVTT(?:\s|$)/.test(blocks[0]);
+  if (vtt) blocks.shift();
   const time = value => {
     const match = /^(?:(\d{2,}):)?([0-5]\d):([0-5]\d)[.,](\d{3})$/.exec(value);
     if (!match) throw new Error('字幕时间格式有误，请使用 SRT 或 VTT。');
     return Number(match[1] || 0) * 3600 + Number(match[2]) * 60 + Number(match[3]) + Number(match[4]) / 1000;
   };
-  const rows = blocks.filter(block => !/^NOTE(?:\s|$)/.test(block)).map((block, index) => {
-    const lines = block.trim().split(/\r?\n/);
+  const rows = blocks.filter(block => !/^NOTE(?:\s|$)/.test(block) &&
+    !(vtt && /^(STYLE|REGION)[ \t]*\n/.test(block) && !block.includes('-->'))).flatMap((block, index) => {
+    const lines = block.trim().split('\n');
     if (!lines[0].includes('-->')) lines.shift();
     const match = /^(\S+)\s+-->\s+(\S+)/.exec(lines.shift() || '');
     if (!match) throw new Error('无法读取第 ' + (index + 1) + ' 段时间码。');
-    const text = lines.join('\n').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
-    const role = /^([^：\n]{1,32})：(.+)$/s.exec(text);
-    return { start: time(match[1]), end: time(match[2]), speaker: role?.[1] ?? '', text: role?.[2] ?? text };
+    return cueRows(lines.join('\n'), time(match[1]), time(match[2]), index + 1);
   });
   validateTranscript(rows, true);
   return rows;

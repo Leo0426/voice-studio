@@ -88,6 +88,30 @@ test('配音时间轴按采样数累加，末尾静音不延长字幕，SRT 和 
   assert.equal(dubbingTimeline([{ ...lines[0], pause: 0 }, lines[1]], [24000, 48000], 24000).cues[1].start, 1);
 });
 
+test('VTT 识别说话人、样式和内嵌时间标记，同一时间段内的不同角色分别保留', () => {
+  const vtt = [
+    'WEBVTT 访谈', 'STYLE\n::cue { color: white; }', 'REGION\nid:介绍', 'NOTE 说明',
+    '开场\n00:01.000 --> 00:02.000 align:start\n<v.host 小林 &amp; 同学><b>你</b><00:01.300><i>好</i>！',
+    '00:02.000 --> 00:04.500\n<v 李老师><c.green>你好。</c></v>\n<v 主持人><lang zh>请坐。</lang></v>',
+    '00:05.000 --> 00:06.000\n&lt;v 原样&gt;字面量 &amp;lt; &gt; &#x41;',
+  ].join('\n\n');
+  const rows = [
+    { start: 1, end: 2, speaker: '小林 & 同学', text: '你好！' },
+    { start: 2, end: 4.5, speaker: '李老师', text: '你好。' },
+    { start: 2, end: 4.5, speaker: '主持人', text: '请坐。' },
+    { start: 5, end: 6, speaker: '', text: '<v 原样>字面量 &lt; > A' },
+  ];
+  assert.deepEqual(importSubtitles(vtt), rows);
+  assert.deepEqual(importSubtitles(vtt.replaceAll('\n', '\r')), rows);
+  assert.deepEqual(importSubtitles(subtitles(rows, 'vtt')), rows);
+  assert.throws(() => importSubtitles('WEBVTT\n\n00:01.000 --> 00:02.000\n<v 甲><i></i>'), /第 1 段/);
+});
+
+test('导入带样式的 SRT 不朗读排版标签，正文中的转义字面量保留', () => {
+  const file = '1\n00:00:00,000 --> 00:00:01,000\n<i>助理：</i><font color="white">请看</font><br/>&lt;b&gt; &amp; &lt;/b&gt;';
+  assert.deepEqual(importSubtitles(file), [{ start: 0, end: 1, speaker: '助理', text: '请看\n<b> & </b>' }]);
+});
+
 test('字幕允许重叠，拒绝时间倒退、毫秒取整后空段和无效字幕', () => {
   const rows = [{ start: 0, end: 1, text: '甲' }, { start: 0.5, end: 2, text: '乙' }];
   validateTranscript(rows, true);

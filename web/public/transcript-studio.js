@@ -13,7 +13,7 @@ export function mountTranscript(container, ctx) {
       <span class="hint">单个文件最大 512 MiB，最长 4 小时。</span>
       <audio data-id="player" controls hidden preload="metadata"></audio>
       <label>或导入字幕<input type="file" data-id="import" accept=".srt,.vtt"></label>
-      <span class="hint">支持 UTF-8 纯文本 SRT / VTT。「姓名：」前缀作为说话人。导入不调用转写。</span>
+      <span class="hint">支持 UTF-8 的 SRT / VTT。可识别「姓名：」前缀和 VTT 说话人标签。导入不调用转写。</span>
       ${transcriptionFields}
     </fieldset>
     <div class="actions"><button class="primary" data-id="run" disabled>开始处理</button><button class="secondary" data-id="cancel" hidden>取消</button></div>
