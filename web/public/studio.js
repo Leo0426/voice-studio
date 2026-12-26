@@ -53,6 +53,12 @@ async function start() {
     return { line, status: '播放成功' };
   };
   const links = document.querySelector('.studio-tools');
+  document.querySelector('.skip').onclick = event => {
+    event.preventDefault();
+    const target = links.querySelector('[aria-current]') || document.getElementById('studio-account');
+    target.focus();
+    target.scrollIntoView({ block: 'nearest' });
+  };
   const available = tabs.filter(tab => tab.permissions.some(can));
   for (const tab of tabs) {
     const enabled = available.includes(tab);

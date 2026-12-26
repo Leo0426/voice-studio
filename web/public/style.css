@@ -146,7 +146,7 @@ textarea::placeholder, input::placeholder { color: #9fa5a6; }
 select, .field-grid input, .field-grid textarea { width: 100%; min-width: 0; min-height: 41px; background: var(--well); color: var(--ink); border: 1px solid #515759; border-radius: 6px; padding: 8px 10px; font-family: inherit; font-size: 14px; font-weight: 450; line-height: 1.45; }
 select { cursor: pointer; }
 select:disabled { color: var(--muted); }
-.settings-body select {
+.settings-body select, .studio-main select {
   appearance: none;
   padding-inline-end: 32px;
   background-image: linear-gradient(45deg, transparent 38%, currentColor 38% 62%, transparent 62%),
@@ -156,7 +156,7 @@ select:disabled { color: var(--muted); }
   background-repeat: no-repeat;
 }
 @media (forced-colors: active) {
-  .settings-body select { appearance: auto; background-image: none; }
+  .settings-body select, .studio-main select { appearance: auto; background-image: none; }
 }
 .field-grid input[readonly] { background: var(--surface); color: #c7cdcb; }
 .field-grid small { color: var(--muted); font-size: 12px; font-weight: 400; }

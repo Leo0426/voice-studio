@@ -1,4 +1,5 @@
 .studio-main { padding-bottom: 48px; }
+.skip:not(:focus) { clip-path: inset(50%); }
 .studio-tools { display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 24px; }
 .studio-tools a { color: var(--muted); text-decoration: none; padding: 8px 15px; border: 1px solid var(--line); border-radius: 22px; }
 .studio-tools a[aria-current] { color: var(--accent); border-color: #90714e; background: var(--soft); }
@@ -18,6 +19,10 @@
 .studio-main .heading { margin-bottom: 18px; }
 @media (max-width: 800px) { .review-grid { grid-template-columns: 1fr; } }
 @media (max-width: 620px) { .studio-tools { gap: 5px; } .studio-tools a { padding: 6px 10px; } }
+@media (max-width: 375px) {
+  .bar nav { gap: 6px; justify-content: space-between; flex-wrap: wrap; }
+  .bar nav a { padding-inline: 0; }
+}
 
 .project-panel { margin-bottom: 20px; padding: 14px 18px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
 .project-tools { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
