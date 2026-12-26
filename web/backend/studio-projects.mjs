@@ -6,24 +6,52 @@ const permissions = { dubbing: ['tts.local', 'tts.openai'], transcript: ['stt.lo
 const string = (value, max) => typeof value === 'string' && value.length <= max;
 const identifier = value => string(value, 36) && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
 
+function checkedVersions(line) {
+  if (line.versions === undefined) return;
+  if (!Array.isArray(line.versions) || line.versions.length > 9) fail(400, '每句最多保留 9 个历史版本。');
+  const tasks = new Set([line.task]);
+  return line.versions.map(record => {
+    if (!record || !identifier(record.task) || tasks.has(record.task) || !string(record.model, 128) ||
+        !string(record.voice, 128) || !string(record.text, 16000) || !record.text.trim() ||
+        !string(record.instructions, 4000) || !string(record.spoken, 16000) || !record.spoken.trim() ||
+        (record.transcript != null && !string(record.transcript, 32000))) fail(400, '历史录音引用或参数无效。');
+    tasks.add(record.task);
+    const { task, text, spoken, instructions, voice, model, transcript } = record;
+    return { task, text, spoken, instructions, voice, model, transcript };
+  });
+}
+
 function validate(kind, data) {
   const invalid = () => fail(400, '项目内容无效，请检查稿件和设置。');
   if (!data || data.version !== 1) invalid();
   if (kind === 'dubbing') {
     if (!string(data.script, 500000) || !data.script.trim() || !string(data.model, 128) ||
         !string(data.dictionary, 16000) || !Array.isArray(data.lines) || data.lines.length > 5000) invalid();
+    if (data.aligned !== undefined && typeof data.aligned !== 'boolean') invalid();
     const voices = new Map();
+    let previous = -1;
+    const hasSlots = Boolean(data.lines[0]?.slot);
+    if (data.aligned && !hasSlots) invalid();
     for (const line of data.lines) {
       if (!line || !string(line.role, 64) || !string(line.text, 16000) || !string(line.voice, 128) ||
           !string(line.instructions, 4000) || !Number.isInteger(line.pause) || line.pause < 0 || line.pause > 10000 ||
           (line.task != null && !identifier(line.task)) || (line.transcript != null && !string(line.transcript, 32000))) invalid();
       if (voices.has(line.role) && voices.get(line.role) !== line.voice) invalid();
+      if (hasSlots !== Boolean(line.slot)) invalid();
+      if (hasSlots) {
+        const { start, end } = line.slot;
+        if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start < previous || start >= end || end > 86400000) invalid();
+        previous = start;
+      }
       voices.set(line.role, line.voice);
     }
     const { version, script, model, dictionary } = data;
-    const lines = data.lines.map(({ role, text, voice, instructions, pause, task, transcript }) =>
-      ({ role, text, voice, instructions, pause, task, transcript }));
-    return { version, script, model, dictionary, lines };
+    const lines = data.lines.map(line => {
+      const { role, text, voice, instructions, pause, task, transcript, slot } = line;
+      return { role, text, voice, instructions, pause, task, transcript, versions: checkedVersions(line),
+        ...(slot && { slot: { start: slot.start, end: slot.end } }) };
+    });
+    return { version, script, model, dictionary, lines, ...(hasSlots && { aligned: Boolean(data.aligned) }) };
   } else {
     if (!string(data.filename, 512) || !Array.isArray(data.rows) || !data.rows.length || data.rows.length > 50000 ||
         typeof data.timed !== 'boolean') invalid();

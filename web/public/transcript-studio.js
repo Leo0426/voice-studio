@@ -22,12 +22,23 @@ export function mountTranscript(container, ctx) {
       <p class="hint" data-id="empty">选择录音开始处理。</p>
       <div class="transcript-text" data-id="text"></div><div class="caption-list" data-id="cues"></div>
       <div class="transcript-edit" data-id="edit" hidden></div>
-      <div class="actions" data-id="downloads" hidden><button class="secondary" data-format="txt">下载 TXT</button><button class="secondary" data-format="srt">下载 SRT</button><button class="secondary" data-format="vtt">下载 VTT</button></div>
+      <div class="actions" data-id="downloads" hidden><button class="secondary" data-format="txt">下载 TXT</button><button class="secondary" data-format="srt">下载 SRT</button><button class="secondary" data-format="vtt">下载 VTT</button>
+        <button class="primary" data-id="dub" hidden>转为配音稿</button>
+      </div>
     </div></div>`;
   const get = id => container.querySelector('[data-id="' + id + '"]');
   const file = get('file'), player = get('player'), status = get('status');
   const run = get('run'), cancel = get('cancel'), result = get('text'), list = get('cues');
   const fields = container.querySelector('fieldset');
+  get('dub').hidden = !ctx.dubbing?.fromTranscript;
+  get('dub').onclick = async () => {
+    try {
+      get('dub').disabled = true;
+      const opened = await ctx.dubbing.fromTranscript(editor.read(), filename);
+      if (opened) location.hash = 'dubbing';
+    } catch (error) { status.textContent = error.message; status.classList.add('error'); }
+    finally { get('dub').disabled = false; }
+  };
   const settings = transcriptSettings(container, ctx, update);
   let attached;
   let source, operation, cues = [], parts = [], finished = false;

@@ -29,3 +29,10 @@
 .dub-work [data-dub=warning]:empty { display: none; }
 @media (max-width: 540px) { .dub-settings { grid-template-columns: minmax(0, 1fr); } }
 .dub-toolbar input[type=file] { width: 100%; min-width: 0; max-width: 19rem; }
+.dub-timing { display:grid; gap:6px; padding:12px 16px; border-left:2px solid var(--accent); background:var(--soft); }
+.dub-timing p, .dub-time { color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; }
+.dub-work textarea:read-only { color:var(--muted); }
+.dub-settings:has(label[hidden]) { grid-template-columns:minmax(0, 1fr); }
+.dub-versions { min-width:0; font-size:14px; }
+.dub-versions .dub-toolbar, .dub-versions audio { margin-top:8px; }
+.dub-versions p { margin-top:8px; color:var(--muted); overflow-wrap:anywhere; }

@@ -33,19 +33,34 @@ export function pronunciationDictionary(source) {
   };
 }
 
-export function dubbingTimeline(lines, lengths, rate) {
+export function dubbingTimeline(lines, lengths, rate, aligned = false) {
   let frames = 0;
-  const cues = lines.map(({ text, role, pause = 0 }, index) => {
+  const clips = [];
+  const cues = lines.map(({ text, role, pause = 0, slot }, index) => {
     const length = lengths[index];
     if (!Number.isSafeInteger(length) || length <= 0 || !Number.isInteger(pause) || pause < 0 || pause > 10000) {
       throw new Error('请检查音频长度和句末停顿。');
     }
-    const start = frames / rate;
-    frames += length;
-    const end = frames / rate;
-    const silence = Math.round(rate * pause / 1000);
-    frames += silence;
-    return { text, speaker: role, start, end, silence };
+    if (aligned && (!slot || !Number.isInteger(slot.start) || !Number.isInteger(slot.end) ||
+        slot.start < (lines[index - 1]?.slot?.start ?? 0) || slot.start >= slot.end || slot.end > 86400000)) {
+      throw new Error('第 ' + (index + 1) + ' 句的字幕时间无效。');
+    }
+    const from = aligned ? Math.round(slot.start * rate / 1000) : frames;
+    const to = from + length;
+    const silence = aligned ? 0 : Math.round(rate * pause / 1000);
+    clips.push({ from, to, index, role });
+    frames = aligned ? Math.max(frames, to, Math.round(slot.end * rate / 1000)) : to + silence;
+    return { text, speaker: role, start: from / rate, end: to / rate, silence };
   });
-  return { cues, frames };
+  return { cues, frames, clips };
+}
+
+// 时间码在项目中使用整数毫秒，音频拼接和分轨统一使用实际采样位置。
+export function captionLines(rows) {
+  if (rows.length > 5000) throw new Error('字幕超过 5000 段，请分批转为配音稿。');
+  return rows.map(({ start, end, text, speaker }, index) => {
+    const role = speaker?.trim() || '旁白';
+    if (role.length > 64 || text.length > 16000) throw new Error('第 ' + (index + 1) + ' 段的角色名或正文过长。');
+    return { role, instructions: '', text, pause: 0, slot: { start: Math.round(start * 1000), end: Math.round(end * 1000) } };
+  });
 }
