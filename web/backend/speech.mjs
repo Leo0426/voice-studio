@@ -5,17 +5,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const build = fileURLToPath(new URL('../../.xcbuild/Build/Products/Release/VoiceStudioBridge', import.meta.url));
-const installed = '/Applications/Voice Studio.app/Contents/MacOS/VoiceStudioBridge';
-const legacyInstalled = '/Applications/Voice Studio.app/Contents/MacOS/QwenTTSBridge';
+const build = fileURLToPath(new URL('../../.xcbuild/Build/Products/Release/', import.meta.url));
+const installed = '/Applications/Voice Studio.app/Contents/MacOS/';
 const setupHint = '请在 Apple Silicon Mac 上构建本项目，或把 Voice Studio 安装到「应用程序」。';
 
 function problem(status, message) {
   return Object.assign(new Error(message), { status });
 }
 
-async function findBridge(executable) {
-  for (const path of executable ? [executable] : [build, installed, legacyInstalled]) {
+async function findBridge(candidates) {
+  for (const path of candidates) {
     try {
       await access(path, constants.X_OK);
       return path;
@@ -57,11 +56,16 @@ async function status(file, command, fallback, signal) {
   }
 }
 
-export function createSpeechBridge({ executable = process.env.VOICE_STUDIO_BRIDGE ?? process.env.QWEN_BRIDGE } = {}) {
+export function createSpeechBridge({
+  executable = process.env.VOICE_STUDIO_BRIDGE ?? process.env.QWEN_BRIDGE,
+  directories = [build, installed],
+} = {}) {
+  const candidates = executable ? [executable] : directories.flatMap(dir =>
+    [join(dir, 'VoiceStudioBridge'), join(dir, 'QwenTTSBridge')]);
   const active = new Set();
 
   async function config(signal) {
-    const file = await findBridge(executable);
+    const file = await findBridge(candidates);
     const [qwen, transcription] = await Promise.all([
       status(file, 'status', { available: false, voices: [], message: setupHint }, signal),
       status(file, 'transcription-status', { available: false, modelInstalled: false, message: setupHint }, signal),
@@ -70,7 +74,7 @@ export function createSpeechBridge({ executable = process.env.VOICE_STUDIO_BRIDG
   }
 
   async function withFiles(operation, work) {
-    const file = await findBridge(executable);
+    const file = await findBridge(candidates);
     if (!file) throw problem(503, setupHint);
     if (active.has(operation)) throw problem(409, '上一次转换正在进行，请稍后再试。');
     active.add(operation);

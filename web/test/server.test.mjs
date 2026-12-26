@@ -66,6 +66,25 @@ if (command === 'transcribe') {
   await assert.rejects(() => access(dirname(failedInput)), { code: 'ENOENT' });
 });
 
+test('网页版识别两种本机构建文件名，优先使用显式配置和当前工程的构建', async t => {
+  const build = await mkdtemp(join(tmpdir(), 'voice-bridge-build-'));
+  const installed = await mkdtemp(join(tmpdir(), 'voice-bridge-app-'));
+  t.after(() => Promise.all([build, installed].map(dir => rm(dir, { recursive: true, force: true }))));
+  const create = (dir, name, id) => writeFile(join(dir, name),
+    `#!/bin/sh\nprintf '%s\\n' '{"available":true,"voices":[{"id":"${id}"}]}'\n`, { mode: 0o700 });
+  const config = async (executable = '') => {
+    const bridge = createSpeechBridge({ executable, directories: [build, installed] });
+    return (await bridge.config()).qwen.voices[0]?.id;
+  };
+  await create(installed, 'VoiceStudioBridge', 'installed');
+  await create(build, 'QwenTTSBridge', 'qwen');
+  assert.equal(await config(), 'qwen');
+  await create(build, 'VoiceStudioBridge', 'studio');
+  assert.equal(await config(), 'studio');
+  assert.equal(await config(join(installed, 'VoiceStudioBridge')), 'installed');
+  assert.equal(await config(join(build, 'missing')), undefined);
+});
+
 const offline = createSpeechBridge({ executable: '/missing-voice-studio/bridge' });
 
 // 以 FFmpeg 编码的 8 kHz 单声道静音片段，可用标准播放器读取。
