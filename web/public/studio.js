@@ -17,6 +17,7 @@ const tabs = [
 function lock() {
   document.body.classList.add('session-pending');
   page.abort();
+  for (const dialog of document.querySelectorAll('dialog.studio-confirm[open]')) dialog.close('cancel');
   for (const tab of tabs) document.getElementById(tab.id).replaceChildren();
 }
 window.addEventListener('pagehide', lock, { once: true });

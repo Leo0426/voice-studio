@@ -24,6 +24,7 @@ export function mountProjects(container, kind, { signal, capture, restore, clear
     <button class="text-button" data-action="new">新建</button>
     <label>我的项目<select></select></label>
     <button class="secondary" data-action="open">打开</button>
+    <button class="secondary" data-action="cancel-open" hidden>取消打开</button>
     <button class="text-button" data-action="delete">删除所选</button>
     <button class="text-button" data-action="reload">刷新</button>
     </div><p class="hint" role="status"></p>`;
@@ -31,13 +32,18 @@ export function mountProjects(container, kind, { signal, capture, restore, clear
   container.prepend(panel);
   const title = panel.querySelector('input'), list = panel.querySelector('select'), status = panel.querySelector('p');
   const button = action => panel.querySelector('[data-action="' + action + '"]');
-  let current, projects = [], busy = false, locked = false, dirty = false;
+  let current, opening, projects = [], busy = false, locked = false, dirty = false;
+  const cancelOpen = button('cancel-open');
+  const stopOpening = () => opening?.abort();
+  cancelOpen.onclick = stopOpening;
+  signal.addEventListener('abort', stopOpening, { once: true });
   function say(message, error = false) {
     status.textContent = message;
     status.classList.toggle('error', error);
   }
   function update() {
     panel.querySelectorAll('button,input,select').forEach(el => { el.disabled = busy || locked; });
+    cancelOpen.hidden = cancelOpen.disabled = !opening;
     button('copy').hidden = !current;
     if (!list.value) button('open').disabled = button('delete').disabled = true;
   }
@@ -61,12 +67,13 @@ export function mountProjects(container, kind, { signal, capture, restore, clear
     if (dirty) { event.preventDefault(); event.returnValue = true; }
   }, { signal });
   async function request(id, method = 'GET', input) {
+    const requestSignal = opening?.signal ?? signal;
     const res = await protectedFetch(path + (id ? '/' + id : ''), {
-      method, signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+      method, signal: requestSignal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '项目操作失败。');
-    signal.throwIfAborted();
+    requestSignal.throwIfAborted();
     return data;
   }
   async function run(work) {
@@ -88,14 +95,23 @@ export function mountProjects(container, kind, { signal, capture, restore, clear
     say('已保存到个人账号 · ' + new Date(current.updated).toLocaleTimeString());
   });
   button('open').onclick = () => run(async () => {
-    if (!await canReplace()) return;
-    say('正在读取项目…');
-    const { content, ...item } = await request(list.value);
-    const note = await restore(content);
-    current = item; title.value = item.title; dirty = false;
-    projects = projects.map(p => p.id === item.id ? item : p);
-    render(item.id);
-    say(note || '已打开项目。');
+    if (!await canReplace() || signal.aborted) return;
+    opening = new AbortController();
+    update(); say('正在读取项目…');
+    try {
+      const { content, ...item } = await request(list.value);
+      const note = await restore(content, {
+        signal: opening.signal,
+        progress: (n, total) => say('正在读取项目录音 ' + n + ' / ' + total),
+      });
+      current = item; title.value = item.title; dirty = false;
+      projects = projects.map(p => p.id === item.id ? item : p);
+      render(item.id);
+      say(note || '已打开项目。');
+    } catch (error) {
+      if (!opening.signal.aborted) throw error;
+      say('已取消打开，当前稿件保持不变。');
+    } finally { opening = undefined; }
   });
   button('new').onclick = () => run(async () => {
     if (await canReplace()) { clear(); reset(); }

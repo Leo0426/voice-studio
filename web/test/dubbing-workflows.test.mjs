@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { captionLines, dubbingTimeline } from '../public/dubbing-tools.js';
 import { dubbingRate, renderWave } from '../public/dubbing-audio.js';
-import { remember, versionMatches, versionSource } from '../public/dubbing-history.js';
+import { readTakes, remember, versionMatches, versionSource } from '../public/dubbing-history.js';
 import { subtitles } from '../public/transcript-core.js';
 import { testServer } from './session-fixture.mjs';
 
@@ -75,6 +75,44 @@ test('录音旧版本保存原稿和实际读法，切换版本去重且不携�
   assert.deepEqual(remember(saved, undefined, take.task), []);
   const many = Array.from({ length: 10 }, () => ({ ...source, task: randomUUID() }));
   assert.equal(remember(many, take).length, 9);
+});
+
+test('打开长项目时限制并行读取，乱序返回和缺失音频不影响台词顺序', async () => {
+  const lines = Array.from({ length: 12 }, (_, i) => i === 1 ? {} : { task: String(i) });
+  const progress = [];
+  let active = 0, peak = 0;
+  const first = Promise.withResolvers();
+  const takes = await readTakes(lines, signal, (n, total) => progress.push([n, total]), async task => {
+    peak = Math.max(peak, ++active);
+    if (task === '0') await first.promise;
+    if (task === '5') first.resolve();
+    active--;
+    return task === '8' ? null : { task };
+  });
+  assert.ok(peak > 1 && peak <= 4);
+  assert.deepEqual(progress, Array.from({ length: 12 }, (_, i) => [i, 11]));
+  assert.deepEqual(lines.map((_, i) => takes[i]?.task), lines.map((line, i) => i === 8 ? undefined : line.task));
+});
+
+test('取消读取或连接失败时，中止其他在途请求，不再推进进度或取下一条', async () => {
+  const lines = Array.from({ length: 10 }, (_, i) => ({ task: String(i) }));
+  for (const cancel of [true, false]) {
+    const controller = new AbortController();
+    const started = [], stopped = [], progress = [];
+    const work = readTakes(lines, controller.signal, n => progress.push(n), async (task, current) => {
+      started.push(task);
+      if (task === '0' && !cancel) throw new Error('连接失败');
+      return new Promise((resolve, reject) => current.addEventListener('abort', () => {
+        stopped.push(task);
+        reject(current.reason);
+      }));
+    });
+    if (cancel) controller.abort();
+    await assert.rejects(work, cancel ? { name: 'AbortError' } : /连接失败/);
+    assert.ok(started.length > 0 && started.length <= 4);
+    assert.deepEqual(stopped, started.slice(cancel ? 0 : 1));
+    assert.deepEqual(progress, [0]);
+  }
 });
 
 test('项目保存与还原字幕时间、录音旧版本，拒绝时间倒退、无效任务引用及重复版本', async t => {

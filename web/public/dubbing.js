@@ -4,7 +4,7 @@ import { stamp } from './transcript-core.js';
 import { importSubtitles } from './transcript-editor.js';
 import { downloadBlob } from './studio-archive.js';
 import { assemble, dubbingRate, measureTake } from './dubbing-audio.js';
-import { loadRecording, mountVersions, remember, versionMatches, versionSource } from './dubbing-history.js';
+import { readTakes, mountVersions, remember, versionMatches, versionSource } from './dubbing-history.js';
 
 import { protectedFetch } from './session.js';
 import { simplifiedVariant } from './dubbing-variants.js';
@@ -204,6 +204,14 @@ export function mountDubbing(container, ctx) {
         <audio data-dub="playlist" controls hidden></audio>
       </div>
       <p data-dub="summary"></p><p data-dub="status" role="status" aria-live="polite"></p>
+      <form class="dub-toolbar dub-pager" data-dub="pager" hidden>
+        <button class="text-button" type="button" data-dub="prev">上一页</button>
+        <span data-dub="range"></span>
+        <button class="text-button" type="button" data-dub="next">下一页</button>
+        <input aria-label="台词序号" data-dub="position" type="number" required min="1" placeholder="序号">
+        <button type="submit" class="secondary">定位</button>
+        <button class="text-button" type="button" data-dub="issue">下一处问题</button>
+      </form>
       <ol data-dub="lines" class="dub-lines"></ol>
     </div>`;
   const get = name => container.querySelector('[data-dub="' + name + '"]');
@@ -214,14 +222,19 @@ export function mountDubbing(container, ctx) {
   const save = get('export'), cancel = get('cancel'), status = get('status'), summary = get('summary');
   const dictionary = get('dictionary'), warning = get('warning');
   const aligned = get('aligned');
+  const pager = get('pager'), position = get('position'), issue = get('issue');
+  const pageSize = 20;
+  let first = 0, issues = [], lastIssue = -1;
   const models = canCloud ? [...(catalog.models || [])] : [];
   if (canLocal) models.unshift({ id: 'qwen', name: '本机 · Qwen', maxTextLength: device?.maxTextLength || 800 });
   for (const option of models) model.add(new Option(option.name, option.id));
   if (canLocal && !device?.available && canCloud && catalog.available && models.length > 1) model.selectedIndex = 1;
+  const initialModel = model.value;
+  const supported = () => models.some(item => item.id === model.value);
   const local = () => model.value === 'qwen';
-  const voices = () => (local() ? device : catalog)?.voices || [];
+  const voices = () => supported() ? (local() ? device : catalog)?.voices || [] : [];
   const canSpeak = () => Boolean(voices().length && (local() ? device?.available && canLocal : catalog.available && canCloud));
-  const canVerify = () => canCloud && !local() && catalog.available && ctx.can('stt.openai');
+  const canVerify = () => supported() && canCloud && !local() && catalog.available && ctx.can('stt.openai');
   autoCheck.checked = canVerify();
   const localBindings = new Map(), cloudBindings = new Map(), views = new Map();
   const bindings = () => local() ? localBindings : cloudBindings;
@@ -258,9 +271,13 @@ export function mountDubbing(container, ctx) {
   playlist.onplay = () => { if (playing !== playlist) pause(); playing = playlist; };
 
   const auditionLines = () => lines.filter(line => !filter.value || line.role === filter.value);
-  function release(line) {
-    views.get(line.id)?.versions.stop();
-    if (line.take) URL.revokeObjectURL(line.take.url);
+  function clearViews() {
+    for (const view of views.values()) {
+      view.versions.stop(); view.audio.pause();
+      if (playing === view.audio) playing = undefined;
+      if (view.audio.src) URL.revokeObjectURL(view.audio.src);
+    }
+    views.clear(); list.replaceChildren();
   }
   function refresh() {
     if (disposed) return;
@@ -273,7 +290,8 @@ export function mountDubbing(container, ctx) {
       ? '按原始起点播放，读不完的台词会与后文叠加。可在下方逐句改稿，导出字幕按实际发声时长对齐。'
       : '按台词顺序拼接并加入句末停顿。重新拆分整稿会移除原时间码。';
     get('import').disabled = dictionary.disabled = script.disabled = busy;
-    warning.textContent = dictionaryError || (canSpeak() ? (local() ? '本机模式仅使用台词和音色，保留朗读指导，不调用云端校对。' : '将台词与朗读指导发送到 OpenAI，生成及转写校对均按云端用量计费。') :
+    warning.textContent = dictionaryError || (!supported() ? '原模型不可用，仍可使用已保存的录音。如需生成，请先选择可用模型并确认音色。' :
+      canSpeak() ? (local() ? '本机模式仅使用台词和音色，保留朗读指导，不调用云端校对。' : '将台词与朗读指导发送到 OpenAI，生成及转写校对均按云端用量计费。') :
       local() ? '本机模型未就绪，请在设备工具安装 Qwen 预置音色模型。' : '生成配音需要 OpenAI 合成权限和已配置的密钥。');
     warning.classList.toggle('dub-error', Boolean(dictionaryError || !canSpeak()));
     parse.disabled = busy || !script.value.trim() || (!dirty && lines.length > 0);
@@ -284,22 +302,24 @@ export function mountDubbing(container, ctx) {
     audition.hidden = !lines.length;
     filter.disabled = locked;
     const selected = auditionLines();
+    const availableVoices = new Set(voices().map(option => option.id));
     const badPause = lines.some(line => !Number.isInteger(line.pause) || line.pause < 0 || line.pause > 10000);
     listen.disabled = badPause || locked || !selected.length || !selected.every(isCurrent);
     listen.title = listen.disabled ? '请先生成所选范围中的全部台词。' : '';
     cancel.hidden = !busy;
     let ready = 0, checked = 0, failedChecks = 0, invalid = false, over = 0, overlaps = 0, until = 0;
-    for (const line of lines) {
+    issues = [];
+    for (const [index, line] of lines.entries()) {
       const ui = views.get(line.id);
       const current = isCurrent(line), correct = valid(line);
       if (current) ready++;
       if (current && line.take?.check) checked++;
       if (current && line.take?.checkError) failedChecks++;
-      if (!correct) invalid = true;
-      ui.text.disabled = locked;
-      ui.directions.disabled = locked || local();
-      ui.gap.disabled = locked || aligned.checked;
-      ui.gap.parentElement.hidden = aligned.checked;
+      const noVoice = !availableVoices.has(bindings().get(line.role));
+      const badInput = !correct || (noVoice && !current);
+      if (badInput) invalid = true;
+      let problem = badInput || (current && (line.take.check?.different || line.take.checkError)) ||
+        !Number.isInteger(line.pause) || line.pause < 0 || line.pause > 10000;
       if (line.slot) {
         const { start, end } = line.slot;
         const duration = current ? line.take.frames * 1000 / dubbingRate : 0;
@@ -308,16 +328,23 @@ export function mountDubbing(container, ctx) {
         if (overflow > 0) over++;
         if (overlap) overlaps++;
         if (duration) until = Math.max(until, start + duration);
-        ui.time.textContent = '原字幕 ' + stamp(start / 1000) + ' – ' + stamp(end / 1000) +
-          (duration ? ' · 实读 ' + (duration / 1000).toFixed(3) + ' 秒' : '') +
-          (overflow > 0 ? ' · 超出 ' + Math.ceil(overflow) + ' 毫秒' : '') +
-          (aligned.checked && overlap ? ' · 与前文重叠' : '');
-        ui.time.classList.toggle('dub-error', overflow > 0 || (aligned.checked && Boolean(overlap)));
+        if (aligned.checked && (overflow > 0 || overlap)) problem = true;
+        if (ui) {
+          ui.time.textContent = '原字幕 ' + stamp(start / 1000) + ' – ' + stamp(end / 1000) +
+            (duration ? ' · 实读 ' + (duration / 1000).toFixed(3) + ' 秒' : '') +
+            (overflow > 0 ? ' · 超出 ' + Math.ceil(overflow) + ' 毫秒' : '') +
+            (aligned.checked && overlap ? ' · 与前文重叠' : '');
+          ui.time.classList.toggle('dub-error', aligned.checked && (overflow > 0 || Boolean(overlap)));
+        }
       }
+      if (problem) issues.push(index);
+      if (!ui) continue;
+      ui.text.disabled = locked;
+      ui.directions.disabled = locked || local();
+      ui.gap.disabled = locked || aligned.checked;
+      ui.gap.parentElement.hidden = aligned.checked;
       ui.reading.hidden = draft(line).text === line.text.trim();
       ui.reading.textContent = ui.reading.hidden ? '' : '实际朗读 · ' + draft(line).text;
-      const noVoice = !voices().some(voice => voice.id === bindings().get(line.role));
-      if (noVoice && !current) invalid = true;
       ui.render.disabled = locked || !canSpeak() || noVoice || !correct;
       ui.check.hidden = !canVerify();
       ui.check.disabled = locked || !canVerify() || !current;
@@ -339,6 +366,13 @@ export function mountDubbing(container, ctx) {
     save.disabled = get('srt').disabled = get('vtt').disabled = get('stems').disabled = badPause || locked || !lines.length || ready !== lines.length;
     summary.textContent = badPause ? '请将句末停顿设为 0 至 10000 的整数毫秒。' : lines.length ? (dirty ? '稿件已修改，重新拆分后可继续配音。' : '共 ' + lines.length + ' 句 · 已配音 ' + ready + ' 句 · 已核对 ' + checked + ' 句' + (failedChecks ? ' · 校对失败 ' + failedChecks + ' 句' : '')) : '';
     if (!dirty && aligned.checked && (over || overlaps)) summary.textContent += ' · 超时 ' + over + ' 句 · 重叠 ' + overlaps + ' 句';
+    pager.hidden = lines.length <= pageSize;
+    position.max = lines.length;
+    get('range').textContent = '第 ' + (first + 1) + '–' + Math.min(first + pageSize, lines.length) + ' 句';
+    get('prev').disabled = first === 0;
+    get('next').disabled = first + pageSize >= lines.length;
+    issue.hidden = !issues.length;
+    issue.textContent = '下一处问题（' + issues.length + '）';
   }
   function renderRoles() {
     const options = voices();
@@ -359,7 +393,8 @@ export function mountDubbing(container, ctx) {
     if (Array.from(filter.options).some(item => item.value === previous)) filter.value = previous;
   }
   function renderCheck(line) {
-    const output = views.get(line.id).result;
+    const output = views.get(line.id)?.result;
+    if (!output) return;
     output.replaceChildren();
     const check = line.take?.check;
     if (!check) {
@@ -374,10 +409,13 @@ export function mountDubbing(container, ctx) {
       output.append(row);
     }
   }
-  function drawLines() {
-    for (const view of views.values()) view.versions.stop();
-    views.clear(); list.replaceChildren();
-    for (const [index, line] of lines.entries()) {
+  function drawLines(start = 0) {
+    clearViews();
+    first = start;
+    lastIssue = first - 1;
+    position.value = '';
+    for (let index = first; index < Math.min(first + pageSize, lines.length); index++) {
+      const line = lines[index];
       const item = element('li', 'dub-line');
       item.innerHTML = `<div class="dub-line-head"><strong></strong><span></span></div>
         <small class="dub-time" hidden></small>
@@ -400,7 +438,7 @@ export function mountDubbing(container, ctx) {
       audio.setAttribute('aria-label', '试听第 ' + (index + 1) + ' 句');
       const onPlay = player => { if (!playlist.hidden) stopPlaylist(); if (playing !== player) pause(); playing = player; };
       audio.onplay = () => onPlay(audio);
-      if (line.take) audio.src = line.take.url;
+      if (line.take) audio.src = URL.createObjectURL(line.take.blob);
       text.value = line.text; directions.value = line.instructions;
       text.oninput = () => { if (!playlist.hidden) stopPlaylist(); line.text = text.value; saveScript(); refresh(); };
       directions.oninput = () => { if (!playlist.hidden) stopPlaylist(); line.instructions = directions.value; saveScript(); refresh(); };
@@ -415,6 +453,19 @@ export function mountDubbing(container, ctx) {
       list.append(item);
     }
   }
+  function locate(index) {
+    if (!Number.isInteger(index) || !lines[index]) return;
+    const start = index - index % pageSize;
+    if (first !== start) { drawLines(start); refresh(); }
+    const field = views.get(lines[index].id).text;
+    field.scrollIntoView({ block: 'center' });
+    field.focus({ preventScroll: true });
+    lastIssue = index;
+  }
+  pager.onsubmit = event => { event.preventDefault(); locate(position.valueAsNumber - 1); };
+  get('prev').onclick = () => locate(first - pageSize);
+  get('next').onclick = () => locate(first + pageSize);
+  issue.onclick = () => locate(issues.find(index => index > lastIssue) ?? issues[0]);
   async function run(work, external) {
     if (disposed) throw new Error('工作台已关闭。');
     if (active || projects.busy) throw new Error('配音工作台正在处理其他操作。');
@@ -453,16 +504,18 @@ export function mountDubbing(container, ctx) {
     const ui = views.get(line.id);
     stopPlaylist(); pause();
     line.versions = remember(line.versions, line.take, take.task);
-    release(line);
     if (revision) {
       Object.assign(line, revision);
-      ui.text.value = line.text; ui.directions.value = line.instructions;
+      if (ui) { ui.text.value = line.text; ui.directions.value = line.instructions; }
       saveScript();
     }
-    line.take = { ...take, url: URL.createObjectURL(take.blob), source: versionSource(line, request) };
-    ui.audio.src = line.take.url;
+    line.take = { ...take, source: versionSource(line, request) };
+    if (ui) {
+      if (ui.audio.src) URL.revokeObjectURL(ui.audio.src);
+      ui.audio.src = URL.createObjectURL(take.blob);
+    }
     if (transcript) setCheck(line, transcript);
-    projects.changed(); ui.versions.render(); renderCheck(line); refresh();
+    projects.changed(); ui?.versions.render(); renderCheck(line); refresh();
   }
   async function restoreTake(line, record, blob, signal) {
     const revision = { text: record.text, instructions: record.instructions };
@@ -487,7 +540,7 @@ export function mountDubbing(container, ctx) {
     signal.throwIfAborted();
     if (typeof text !== 'string' || !text.trim()) throw new Error('转写结果为空。');
     delete line.take.checkError;
-    setCheck(line, text); views.get(line.id).versions.render(); projects.changed();
+    setCheck(line, text); views.get(line.id)?.versions.render(); projects.changed();
     renderCheck(line); refresh();
   }
   function setCheck(line, text) {
@@ -552,7 +605,6 @@ export function mountDubbing(container, ctx) {
     lines = parsed.map(line => remaining.get(key(line))?.shift() || { ...line, pause: 0, id: 'line-' + ++nextId });
     for (const line of lines) delete line.slot;
     aligned.checked = false;
-    for (const pool of remaining.values()) pool.forEach(release);
     imported = script.value; projects.changed();
     renderRoles(); drawLines(); refresh(); say('可逐句编辑、生成和试听。');
   };
@@ -611,6 +663,7 @@ export function mountDubbing(container, ctx) {
       if (disposed || dirtyScript()) throw new Error('请先打开最新配音稿。');
       const line = findLine(id);
       if (!isCurrent(line)) throw new Error('请先生成这句台词。');
+      if (!views.has(id)) { drawLines(Math.floor(lines.indexOf(line) / pageSize) * pageSize); refresh(); }
       const audio = views.get(id).audio;
       audio.currentTime = 0;
       await audio.play();
@@ -618,7 +671,9 @@ export function mountDubbing(container, ctx) {
     },
   };
   function clear() {
-    stopPlaylist(); pause(); lines.forEach(release); lines = [];
+    stopPlaylist(); pause(); lines = [];
+    if (!supported()) model.value = initialModel;
+    model.querySelector('option:disabled')?.remove();
     aligned.checked = false;
     localBindings.clear(); cloudBindings.clear(); script.value = imported = dictionary.value = ''; loadDictionary();
     renderRoles(); drawLines(); refresh(); say('');
@@ -639,29 +694,23 @@ export function mountDubbing(container, ctx) {
           ...(isCurrent(line) && { task: line.take.task, transcript: line.take.check?.transcript }),
         })) };
     },
-    async restore(data) {
-      const supported = models.some(item => item.id === data.model);
-      const restored = data.lines.map(({ role, instructions, text, pause, slot, versions }) =>
-        ({ role, instructions, text, pause, slot, versions, id: 'line-' + ++nextId }));
-      let missing = 0;
-      try {
-        for (const [index, record] of data.lines.entries()) {
-          if (!record.task) continue;
-          if (!supported) { missing++; continue; }
-          const blob = await loadRecording(record.task, ctx.signal);
-          if (!blob) { missing++; continue; }
-          restored[index].take = { task: record.task, blob, url: URL.createObjectURL(blob) };
-          await measureTake(restored[index].take, ctx.signal);
-        }
-      } catch (error) { restored.forEach(release); throw error; }
+    async restore(data, { signal, progress }) {
+      const takes = await readTakes(data.lines, signal, progress);
+      signal.throwIfAborted();
+      const missing = data.lines.filter((record, i) => record.task && !takes[i]).length;
       clear();
-      lines = restored;
+      lines = data.lines.map(({ role, instructions, text, pause, slot, versions }, index) =>
+        ({ role, instructions, text, pause, slot, versions, id: 'line-' + ++nextId, take: takes[index] }));
       aligned.checked = Boolean(data.aligned);
       script.value = data.script; imported = lines.length ? script.value : '';
       dictionary.value = data.dictionary; loadDictionary();
-      if (supported) model.value = data.model;
+      if (!models.some(item => item.id === data.model)) {
+        const unavailable = new Option(data.model + '（不可用）', data.model);
+        unavailable.disabled = true; model.add(unavailable);
+      }
+      model.value = data.model;
       autoCheck.checked = false;
-      if (supported) for (const record of data.lines) bindings().set(record.role, record.voice);
+      for (const record of data.lines) bindings().set(record.role, record.voice);
       renderRoles();
       for (const [index, line] of lines.entries()) {
         if (!line.take) continue;
@@ -670,13 +719,12 @@ export function mountDubbing(container, ctx) {
         if (data.lines[index].transcript) setCheck(line, data.lines[index].transcript);
       }
       drawLines(); refresh();
-      if (!supported) return '原模型不可用，已恢复文字，请确认模型与音色再生成。';
       if (missing) return missing + ' 句的历史音频不可用，请重新生成。';
     },
   });
   function dispose() {
-    disposed = true; active?.abort(); stopPlaylist(); pause(); lines.forEach(release); lines = [];
-    localBindings.clear(); cloudBindings.clear(); views.clear(); list.replaceChildren(); script.value = ''; roleList.replaceChildren();
+    disposed = true; active?.abort(); stopPlaylist(); pause(); clearViews(); lines = [];
+    localBindings.clear(); cloudBindings.clear(); script.value = ''; roleList.replaceChildren();
   }
   ctx.signal?.addEventListener('abort', dispose, { once: true });
   if (ctx.signal?.aborted) dispose();

@@ -36,3 +36,6 @@
 .dub-versions { min-width:0; font-size:14px; }
 .dub-versions .dub-toolbar, .dub-versions audio { margin-top:8px; }
 .dub-versions p { margin-top:8px; color:var(--muted); overflow-wrap:anywhere; }
+.dub-pager { align-items:center; font-size:14px; }
+.dub-pager input { width:6rem; }
+.dub-pager [data-dub=issue] { margin-left:auto; }
