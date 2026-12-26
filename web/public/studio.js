@@ -2,6 +2,7 @@ import { accountAddress, can, protectedFetch, readSession, watchSession } from '
 import { mountReview } from './audio-review.js';
 import { mountDubbing } from './dubbing.js';
 import { mountTranscript } from './transcript-studio.js';
+import { mountBatch } from './batch-studio.js';
 import { mountLive } from './live-studio.js';
 
 const page = new AbortController();
@@ -9,6 +10,7 @@ const tabs = [
   { id: 'dubbing', permissions: ['tts.openai', 'tts.local'], mount: mountDubbing },
   { id: 'review', permissions: ['stt.openai'], mount: mountReview },
   { id: 'transcript', permissions: ['stt.openai', 'stt.local'], mount: mountTranscript },
+  { id: 'batch', permissions: ['stt.openai', 'stt.local'], mount: mountBatch },
   { id: 'live', permissions: ['stt.openai', 'voices.manage'], mount: mountLive },
 ];
 

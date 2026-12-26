@@ -205,7 +205,7 @@ export async function transcriptRequest({ path, req, res, url, signal, openai, a
       const outcome = track ? await track(task, execute) : { result: await execute() };
       await emit({ type: 'done', languages: outcome.result.languages, taskId: outcome.id });
     } catch (error) {
-      if (!signal.aborted) await emit({ type: 'error', message: error.status ? error.message : '处理录音失败，请重试。' });
+      if (!signal.aborted) await emit({ type: 'error', status: error.status || 500, message: error.status ? error.message : '处理录音失败，请重试。' });
     } finally { if (!res.destroyed) res.end(); }
   } finally {
     jobs--;

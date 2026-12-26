@@ -172,6 +172,7 @@ export function mountTranscriptEditor(panel, { changed, play, hasAudio, stamp })
       search.value = replacement.value = ''; scope.value = 'text'; scope.hidden = !timed;
       panel.hidden = !rows.length; message(''); draw();
     },
+    snapshot() { return { rows, timed }; },
     read() { validateTranscript(rows, timed); return { rows, timed }; },
   };
 }

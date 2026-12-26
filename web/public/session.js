@@ -32,7 +32,7 @@ export function conversionReturn(value) {
     const url = new URL(value || '/', location.origin);
     if (url.origin !== location.origin) return '/';
     if (url.pathname === '/studio.html') {
-      const tab = ['#dubbing', '#review', '#transcript', '#live'].includes(url.hash) ? url.hash : '';
+      const tab = ['#dubbing', '#review', '#transcript', '#batch', '#live'].includes(url.hash) ? url.hash : '';
       return '/studio.html' + tab;
     }
     if (url.pathname === '/history.html') return '/history.html';

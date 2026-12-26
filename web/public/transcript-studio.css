@@ -23,3 +23,22 @@
 .transcript-grid input[type=file] { min-width: 0; width: 100%; }
 .transcript-grid label { min-width: 0; }
 .transcript-grid .message.error { color: #f1a996; }
+
+.batch-drop { display:grid; gap:6px; margin-top:16px; padding:20px; position:relative; text-align:center; color:var(--accent); background:var(--well); border:1px dashed #90714e; border-radius:8px; }
+.batch-drop input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.batch-drop.over, .batch-drop:focus-within { background:var(--soft); outline:2px solid var(--accent); }
+.batch-drop small, .batch-list small, .batch-work [data-id=summary] { color:var(--muted); font-size:13px; }
+.batch-work progress { width:100%; accent-color:var(--accent); height:9px; margin-top:8px; }
+.batch-list { list-style:none; padding:0; max-height:50vh; overflow:auto; }
+.batch-list li { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; padding:14px 0; border-bottom:1px solid var(--line); }
+.batch-list li > div:first-child { min-width:0; flex:1 1 190px; display:grid; gap:4px; overflow-wrap:anywhere; }
+.batch-list li[data-state=running] strong { color:var(--accent); }
+.batch-list li[data-state=failed] p { color:#f1a996; }
+.batch-list li[data-state=done] small { color:#99c9b0; }
+.batch-list li p { font-size:13px; }
+.batch-list li p:empty { display:none; }
+.batch-row-tools { display:flex; gap:12px; align-items:center; }
+.batch-row-tools input { width:16px; height:16px; accent-color:var(--accent); }
+.batch-export h3 { font-size:15px; margin:0; }
+.batch-export label { display:flex; align-items:center; gap:5px; }
+.batch-export input { accent-color:var(--accent); }
