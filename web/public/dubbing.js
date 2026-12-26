@@ -1,3 +1,6 @@
+import { confirmStudio, mountProjects } from './studio-projects.js';
+import { pronunciationDictionary, dubbingTimeline } from './dubbing-tools.js';
+import { subtitles } from './transcript-studio.js';
 import { protectedFetch } from './session.js';
 import { simplifiedVariant } from './dubbing-variants.js';
 
@@ -155,13 +158,20 @@ export function dubbedWave(chunks, sampleRate) {
   return new Blob([header, ...chunks], { type: 'audio/wav' });
 }
 
-async function assemble(lines, signal) {
+async function assemble(lines, signal, format) {
   const rate = 24000;
   const decoder = new OfflineAudioContext(1, 1, rate);
-  const chunks = [];
+  const chunks = [], lengths = [];
   for (const line of lines) {
     signal.throwIfAborted();
+    if (format !== 'wav' && line.take.frames) {
+      lengths.push(line.take.frames);
+      continue;
+    }
     const buffer = await decoder.decodeAudioData(await line.take.blob.arrayBuffer());
+    line.take.frames = buffer.length;
+    lengths.push(buffer.length);
+    if (format !== 'wav') continue;
     const channels = Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index));
     const pcm = new DataView(new ArrayBuffer(buffer.length * 2));
     for (let i = 0; i < buffer.length; i++) {
@@ -173,11 +183,14 @@ async function assemble(lines, signal) {
     chunks.push(pcm);
   }
   signal.throwIfAborted();
-  return dubbedWave(chunks, rate);
+  const { cues } = dubbingTimeline(lines, lengths, rate);
+  if (format !== 'wav') return new Blob([subtitles(cues, format)], { type: format === 'vtt' ? 'text/vtt' : 'text/plain' });
+  const audio = chunks.flatMap((chunk, i) => cues[i].silence ? [chunk, new Uint8Array(cues[i].silence * 2)] : [chunk]);
+  return dubbedWave(audio, rate);
 }
 
 async function post(path, options) {
-  const response = await protectedFetch('/api/openai/' + path, { ...options, method: 'POST' });
+  const response = await protectedFetch('/api/' + path, { ...options, method: 'POST' });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     throw new Error(error.error || '语音请求失败，请重试。');
@@ -193,18 +206,27 @@ function element(tag, className, content) {
 }
 
 export function mountDubbing(container, ctx) {
-  const catalog = ctx.config.openai;
+  const catalog = ctx.config.openai, device = ctx.config.qwen;
+  const canLocal = ctx.can('tts.local') && !ctx.config.cloudOnly;
+  const canCloud = ctx.can('tts.openai');
   container.innerHTML = `
     <div class="dub-work">
       <div class="dub-head"><h2>多角色配音</h2><p>每行用「角色名：台词」分配音色，也可以直接粘贴文章。</p></div>
       <label>配音稿<textarea data-dub="script" rows="5" placeholder="旁白：雨刚停。&#10;小林（轻声）：我们走吧。"></textarea></label>
-      <div class="dub-toolbar"><label>朗读模型<select data-dub="model"></select></label><button class="secondary" data-dub="parse" type="button">拆分台词</button></div>
+      <div class="dub-toolbar"><label>导入 UTF-8 文稿<input type="file" data-dub="import" accept=".txt,text/plain"></label><label>朗读模型<select data-dub="model"></select></label><button class="secondary" data-dub="parse" type="button">拆分台词</button></div>
+      <details><summary>发音词典 · 可选</summary>
+        <label>每行一个「原词=读法」，区分大小写。仅改变朗读和校对，字幕保留原文。
+          <textarea rows="3" maxlength="16000" data-dub="dictionary" placeholder="重庆=虫庆&#10;AI=诶爱"></textarea></label>
+      </details>
+      <p class="dub-error" data-dub="warning" role="alert"></p>
       <div class="dub-voices" data-dub="roles"></div>
       <label class="dub-auto" data-dub="auto-label" hidden><input type="checkbox" data-dub="auto">生成后逐句校对（每句另调用一次云端转写）</label>
       <div class="dub-toolbar" data-dub="actions" hidden>
         <button class="primary" type="button" data-dub="generate">生成待配台词</button>
         <button class="secondary" type="button" data-dub="verify">校对待核台词</button>
         <button class="secondary" type="button" data-dub="export">导出整篇 WAV</button>
+        <button class="secondary" type="button" data-dub="srt">导出 SRT</button>
+        <button class="secondary" type="button" data-dub="vtt">导出 VTT</button>
         <button class="secondary" type="button" data-dub="cancel" hidden>停止</button>
       </div>
       <div class="dub-toolbar" data-dub="audition" hidden>
@@ -221,50 +243,70 @@ export function mountDubbing(container, ctx) {
   const autoCheck = get('auto'), autoLabel = get('auto-label');
   const audition = get('audition'), filter = get('filter'), listen = get('listen'), playlist = get('playlist');
   const save = get('export'), cancel = get('cancel'), status = get('status'), summary = get('summary');
-  const models = catalog.models || [], voices = catalog.voices || [];
+  const dictionary = get('dictionary'), warning = get('warning');
+  const models = canCloud ? [...(catalog.models || [])] : [];
+  if (canLocal) models.unshift({ id: 'qwen', name: '本机 · Qwen', maxTextLength: device?.maxTextLength || 800 });
   for (const option of models) model.add(new Option(option.name, option.id));
-  const canSpeak = catalog.available && ctx.can('tts.openai'), canVerify = catalog.available && ctx.can('stt.openai');
-  autoCheck.checked = canVerify;
-  const bindings = new Map(), views = new Map();
-  let lines = [], nextId = 0, active, imported = '', playing, queue = [], disposed = false;
+  if (canLocal && !device?.available && canCloud && catalog.available && models.length > 1) model.selectedIndex = 1;
+  const local = () => model.value === 'qwen';
+  const voices = () => (local() ? device : catalog)?.voices || [];
+  const canSpeak = () => Boolean(voices().length && (local() ? device?.available && canLocal : catalog.available && canCloud));
+  const canVerify = () => canCloud && !local() && catalog.available && ctx.can('stt.openai');
+  autoCheck.checked = canVerify();
+  const localBindings = new Map(), cloudBindings = new Map(), views = new Map();
+  const bindings = () => local() ? localBindings : cloudBindings;
+  let lines = [], nextId = 0, active, imported = '', playing, playlistURL, disposed = false;
+  let pronounce = pronunciationDictionary(''), dictionaryError = '';
   const limit = () => models.find(item => item.id === model.value)?.maxTextLength || 800;
   const dirtyScript = () => imported !== script.value;
-  const draft = line => ({ text: line.text.trim(), instructions: line.instructions.trim(), voice: bindings.get(line.role), model: model.value, format: 'wav' });
-  function isCurrent(line) { return line.take?.signature === JSON.stringify(draft(line)); }
-  function valid(line) { return Boolean(line.text.trim()) && lengthOf(line.text.trim()) <= limit() && lengthOf(line.instructions.trim()) <= 1000; }
+  const readings = new WeakMap();
+  function read(line) {
+    const cached = readings.get(line);
+    if (cached?.text === line.text && cached.dictionary === pronounce) return cached.spoken;
+    const spoken = pronounce(line.text.trim());
+    readings.set(line, { text: line.text, dictionary: pronounce, spoken });
+    return spoken;
+  }
+  const draft = line => ({ text: read(line), instructions: local() ? '' : line.instructions.trim(), voice: bindings().get(line.role), model: model.value, format: 'wav' });
+  function isCurrent(line) { return !dictionaryError && line.take?.signature === JSON.stringify(draft(line)); }
+  function valid(line) { return !dictionaryError && Boolean(line.text.trim()) && lengthOf(draft(line).text) <= limit() && lengthOf(draft(line).instructions) <= 1000; }
+  function loadDictionary() {
+    try { pronounce = pronunciationDictionary(dictionary.value); dictionaryError = ''; }
+    catch (error) { dictionaryError = error.message; pronounce = text => text; }
+  }
   function say(message, error = false) { status.textContent = message; status.classList.toggle('dub-error', error); }
   function saveScript() {
     imported = lines.map(line => line.role + (line.instructions ? '（' + line.instructions + '）' : '') + '：' + line.text).join('\n');
-    script.value = imported;
+    script.value = imported; projects.changed();
   }
   function pause() { playing?.pause(); playing = undefined; }
   function stopPlaylist() {
-    queue = []; playlist.pause(); playlist.removeAttribute('src'); playlist.load(); playlist.hidden = true;
-  }
-  async function nextInPlaylist() {
-    if (!queue.length) { stopPlaylist(); return; }
-    const line = queue.shift();
-    playlist.src = line.take.url; playlist.hidden = false;
-    try { await playlist.play(); }
-    catch (error) { if (error.name !== 'AbortError') say('请使用播放器的播放按钮继续试听。', true); }
+    playlist.pause(); playlist.removeAttribute('src'); playlist.load(); playlist.hidden = true;
+    if (playlistURL) URL.revokeObjectURL(playlistURL);
+    playlistURL = undefined;
   }
   playlist.onplay = () => { if (playing !== playlist) pause(); playing = playlist; };
-  playlist.onended = nextInPlaylist;
+
   const auditionLines = () => lines.filter(line => !filter.value || line.role === filter.value);
   function release(line) { if (line.take) URL.revokeObjectURL(line.take.url); }
   function refresh() {
     if (disposed) return;
     const busy = Boolean(active), dirty = dirtyScript(), locked = dirty || busy;
-    script.disabled = busy;
+    projects.lock(busy);
+    get('import').disabled = dictionary.disabled = script.disabled = busy;
+    warning.textContent = dictionaryError || (canSpeak() ? (local() ? '本机模式仅使用台词和音色，保留朗读指导，不调用云端校对。' : '将台词与朗读指导发送到 OpenAI，生成及转写校对均按云端用量计费。') :
+      local() ? '本机模型未就绪，请在设备工具安装 Qwen 预置音色模型。' : '生成配音需要 OpenAI 合成权限和已配置的密钥。');
+    warning.classList.toggle('dub-error', Boolean(dictionaryError || !canSpeak()));
     parse.disabled = busy || !script.value.trim() || (!dirty && lines.length > 0);
     model.disabled = busy || !models.length;
     for (const select of roleList.querySelectorAll('select')) select.disabled = locked;
     actions.hidden = !lines.length;
-    autoLabel.hidden = !lines.length || !canVerify; autoCheck.disabled = locked;
+    autoLabel.hidden = !lines.length || !canVerify(); autoCheck.disabled = locked;
     audition.hidden = !lines.length;
     filter.disabled = locked;
     const selected = auditionLines();
-    listen.disabled = locked || !selected.length || !selected.every(isCurrent);
+    const badPause = lines.some(line => !Number.isInteger(line.pause) || line.pause < 0 || line.pause > 10000);
+    listen.disabled = badPause || locked || !selected.length || !selected.every(isCurrent);
     listen.title = listen.disabled ? '请先生成所选范围中的全部台词。' : '';
     cancel.hidden = !busy;
     let ready = 0, checked = 0, failedChecks = 0, invalid = false;
@@ -276,12 +318,19 @@ export function mountDubbing(container, ctx) {
       if (current && line.take?.checkError) failedChecks++;
       if (!correct) invalid = true;
       ui.text.disabled = locked;
-      ui.directions.disabled = locked;
-      ui.render.disabled = locked || !canSpeak || !correct;
-      ui.check.disabled = locked || !canVerify || !current;
+      ui.directions.disabled = locked || local();
+      ui.gap.disabled = locked;
+      ui.reading.hidden = draft(line).text === line.text.trim();
+      ui.reading.textContent = ui.reading.hidden ? '' : '实际朗读 · ' + draft(line).text;
+      const noVoice = !voices().some(voice => voice.id === bindings().get(line.role));
+      if (noVoice && !current) invalid = true;
+      ui.render.disabled = locked || !canSpeak() || noVoice || !correct;
+      ui.check.hidden = !canVerify();
+      ui.check.disabled = locked || !canVerify() || !current;
       ui.render.textContent = line.take ? '重新生成此句' : '生成此句';
       let state = '待配音';
-      if (!correct) state = '请检查台词或指导长度';
+      if (noVoice && !current) state = '请选择可用音色';
+      else if (!correct) state = '请检查台词或指导长度';
       else if (line.take && !current) state = '已修改，待重新生成';
       else if (line.take?.check) state = line.take.check.different ? line.take.check.labels.join(' · ') : '已核对';
       else if (line.take) state = line.take.checkError ? '校对失败，可重试' : '已配音';
@@ -289,23 +338,26 @@ export function mountDubbing(container, ctx) {
       ui.result.hidden = !current || !(line.take?.check || line.take?.checkError);
       ui.audio.hidden = !line.take;
     }
-    generate.disabled = locked || !canSpeak || invalid || ready === lines.length;
-    verify.disabled = locked || !canVerify || ready === checked;
-    verify.hidden = !ctx.can('stt.openai');
-    save.disabled = locked || !lines.length || ready !== lines.length;
-    summary.textContent = lines.length ? (dirty ? '稿件已修改，重新拆分后可继续配音。' : '共 ' + lines.length + ' 句 · 已配音 ' + ready + ' 句 · 已核对 ' + checked + ' 句' + (failedChecks ? ' · 校对失败 ' + failedChecks + ' 句' : '')) : '';
+    generate.disabled = locked || !canSpeak() || invalid || ready === lines.length;
+    verify.disabled = locked || !canVerify() || ready === checked;
+    verify.hidden = !canVerify();
+    save.disabled = get('srt').disabled = get('vtt').disabled = badPause || locked || !lines.length || ready !== lines.length;
+    summary.textContent = badPause ? '请将句末停顿设为 0 至 10000 的整数毫秒。' : lines.length ? (dirty ? '稿件已修改，重新拆分后可继续配音。' : '共 ' + lines.length + ' 句 · 已配音 ' + ready + ' 句 · 已核对 ' + checked + ' 句' + (failedChecks ? ' · 校对失败 ' + failedChecks + ' 句' : '')) : '';
   }
   function renderRoles() {
+    const options = voices();
     roleList.replaceChildren();
     const previous = filter.value;
     filter.replaceChildren(new Option('全部角色', ''));
     for (const [index, role] of Array.from(new Set(lines.map(line => line.role))).entries()) {
       filter.add(new Option('仅听' + role, role));
-      if (!bindings.has(role)) bindings.set(role, voices[index % voices.length]?.id || 'marin');
+      if (!bindings().has(role)) bindings().set(role, options[index % options.length]?.id || '');
       const label = element('label', '', role + '的音色'), select = element('select');
-      for (const voice of voices) select.add(new Option(voice.name, voice.id));
-      select.value = bindings.get(role);
-      select.onchange = () => { stopPlaylist(); bindings.set(role, select.value); refresh(); };
+      for (const voice of options) select.add(new Option(voice.name, voice.id));
+      const assigned = bindings().get(role);
+      if (!options.some(item => item.id === assigned)) select.add(new Option((assigned || '音色') + '（不可用）', assigned));
+      select.value = assigned;
+      select.onchange = () => { stopPlaylist(); bindings().set(role, select.value); projects.changed(); refresh(); };
       label.append(select); roleList.append(label);
     }
     if (Array.from(filter.options).some(item => item.value === previous)) filter.value = previous;
@@ -320,7 +372,7 @@ export function mountDubbing(container, ctx) {
     }
     output.append(element('p', '', '实际转写 · ' + check.transcript));
     if (!check.different) { output.append(element('p', '', '字词相符，已统一标点、空白、大小写、常见繁简字及数字写法。')); return; }
-    for (const [label, tokens] of [['原稿字词', check.left], ['转写字词', check.right]]) {
+    for (const [label, tokens] of [['朗读稿字词', check.left], ['转写字词', check.right]]) {
       const row = element('p', '', label + ' · ');
       for (const token of tokens) row.append(element(token.changed ? 'mark' : 'span', '', token.text));
       output.append(row);
@@ -332,10 +384,15 @@ export function mountDubbing(container, ctx) {
       const item = element('li', 'dub-line');
       item.innerHTML = `<div class="dub-line-head"><strong></strong><span></span></div>
         <label>台词<textarea rows="2"></textarea></label>
-        <label>朗读指导<input placeholder="例如，放慢最后三个字"></label>
+        <p class="hint dub-reading" hidden></p>
+        <div class="dub-settings"><label>朗读指导<input placeholder="例如，放慢最后三个字"></label>
+        <label>句末停顿（毫秒）<input type="number" min="0" max="10000" step="1" required></label></div>
         <div class="dub-toolbar"><button class="secondary" type="button"></button><button class="secondary" type="button">转写校对</button></div>
         <audio controls preload="none" hidden></audio><div class="dub-check" hidden></div>`;
       const text = item.querySelector('textarea'), directions = item.querySelector('input');
+      const reading = item.querySelector('.dub-reading'), gap = item.querySelector('input[type=number]');
+      gap.value = line.pause;
+      gap.oninput = () => { stopPlaylist(); line.pause = gap.valueAsNumber; projects.changed(); refresh(); };
       const [render, check] = item.querySelectorAll('button');
       const state = item.querySelector('span'), audio = item.querySelector('audio'), result = item.querySelector('.dub-check');
       item.querySelector('strong').textContent = (index + 1) + ' · ' + line.role;
@@ -348,14 +405,14 @@ export function mountDubbing(container, ctx) {
       render.onclick = () => interact(signal => synthesize(line, draft(line), signal), '此句已生成。');
       check.onclick = () => interact(signal => review(line, signal), '此句已完成转写校对。');
       check.hidden = !ctx.can('stt.openai');
-      views.set(line.id, { text, directions, render, check, state, audio, result });
+      views.set(line.id, { text, directions, gap, reading, render, check, state, audio, result });
       renderCheck(line);
       list.append(item);
     }
   }
   async function run(work, external) {
     if (disposed) throw new Error('工作台已关闭。');
-    if (active) throw new Error('配音工作台正在处理其他操作。');
+    if (active || projects.busy) throw new Error('配音工作台正在处理其他操作。');
     if (dirtyScript()) throw new Error('请先拆分已修改的配音稿。');
     const job = new AbortController();
     const abort = () => job.abort();
@@ -369,10 +426,10 @@ export function mountDubbing(container, ctx) {
     say('正在处理…');
     return run(work).then(() => say(message), error => say(error.name === 'AbortError' ? '已停止，已完成的台词可以继续使用。' : error.message, true));
   }
-  async function synthesize(line, request, signal) {
-    if (!canSpeak) throw new Error('生成台词需要 OpenAI 合成权限和可用密钥。');
+  async function synthesize(line, request, signal, revision) {
+    if (dictionaryError || !canSpeak() || !voices().some(voice => voice.id === request.voice)) throw new Error(dictionaryError || '请检查当前朗读引擎和音色是否可用。');
     if (!request.text || lengthOf(request.text) > limit() || lengthOf(request.instructions) > 1000) throw new Error('请检查台词和朗读指导长度。');
-    const response = await post('synthesize', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request), signal });
+    const response = await post(local() ? 'qwen/synthesize' : 'openai/synthesize', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(local() ? { text: request.text, voice: request.voice } : request), signal });
     const blob = await response.blob();
     signal.throwIfAborted();
     const ui = views.get(line.id);
@@ -380,13 +437,15 @@ export function mountDubbing(container, ctx) {
     if (!playlist.hidden) stopPlaylist();
     ui.audio.pause(); ui.audio.src = url;
     release(line);
-    const changed = line.text !== request.text || line.instructions !== request.instructions;
-    line.text = request.text; line.instructions = request.instructions;
-    if (changed) saveScript();
-    ui.text.value = line.text; ui.directions.value = line.instructions;
-    line.take = { url, blob, signature: JSON.stringify(request) };
+    if (revision) {
+      Object.assign(line, revision);
+      ui.text.value = line.text; ui.directions.value = line.instructions;
+      saveScript();
+    }
+    line.take = { url, blob, task: response.headers.get('X-Voice-Task-Id'), signature: JSON.stringify(request) };
+    projects.changed();
     renderCheck(line); refresh();
-    if (autoCheck.checked && canVerify) {
+    if (autoCheck.checked && canVerify()) {
       try { await review(line, signal); }
       catch (error) {
         if (signal.aborted) throw error;
@@ -396,17 +455,21 @@ export function mountDubbing(container, ctx) {
     }
   }
   async function review(line, signal) {
-    if (!canVerify || !isCurrent(line)) throw new Error('请先生成此句，并确认账号拥有 OpenAI 转写权限。');
+    if (!canVerify() || !isCurrent(line)) throw new Error('请先生成此句，并确认账号拥有 OpenAI 转写权限。');
     const form = new FormData();
     form.set('file', line.take.blob, line.id + '.wav');
-    const response = await post('transcribe', { body: form, signal });
+    const response = await post('openai/transcribe', { body: form, signal });
     const { text } = await response.json();
     signal.throwIfAborted();
     if (typeof text !== 'string' || !text.trim()) throw new Error('转写结果为空。');
     delete line.take.checkError;
-    const diff = compareDubbingText(line.text, text);
-    line.take.check = { transcript: text, ...diff, labels: dubbingFindings(line.text, text, diff) };
+    setCheck(line, text); projects.changed();
     renderCheck(line); refresh();
+  }
+  function setCheck(line, text) {
+    const spoken = draft(line).text;
+    const diff = compareDubbingText(spoken, text);
+    line.take.check = { transcript: text, ...diff, labels: dubbingFindings(spoken, text, diff) };
   }
   async function batch(selected, process, label, signal) {
     for (const [index, line] of selected.entries()) {
@@ -415,8 +478,26 @@ export function mountDubbing(container, ctx) {
       await process(line, signal);
     }
   }
+  get('import').onchange = async event => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file || active || projects.busy) return;
+    const job = new AbortController();
+    active = job; refresh();
+    try {
+      if (file.size > 2 * 1024 * 1024) throw new Error('文稿过大，请分批导入。');
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()).trim();
+      if (!text || text.length > 500000 || text.includes('\0')) throw new Error('请选择非空的 UTF-8 文稿，最多 50 万字符。');
+      if (script.value.trim() && !await confirmStudio(container, '用导入的文稿替换当前稿件？拆分时将保留内容相同的台词。', '替换稿件')) return;
+      job.signal.throwIfAborted();
+      stopPlaylist(); pause(); script.value = text; projects.changed();
+      say('已导入 ' + file.name + '，请检查并拆分台词。');
+    } catch (error) { say(error instanceof TypeError ? '请使用 UTF-8 编码的 TXT 文稿。' : error.message, true); }
+    finally { active = undefined; refresh(); }
+  };
   parse.onclick = () => {
     const parsed = splitDubbingScript(script.value, limit());
+    if (parsed.length > 5000) { say('文稿超过 5000 句，请分批配音。', true); return; }
     if (!parsed.length) { say('请至少输入一句台词。', true); return; }
     stopPlaylist(); pause();
     const remaining = new Map();
@@ -426,23 +507,33 @@ export function mountDubbing(container, ctx) {
       if (!remaining.has(k)) remaining.set(k, []);
       remaining.get(k).push(line);
     }
-    lines = parsed.map(line => remaining.get(key(line))?.shift() || { ...line, id: 'line-' + ++nextId });
+    lines = parsed.map(line => remaining.get(key(line))?.shift() || { ...line, pause: 0, id: 'line-' + ++nextId });
     for (const pool of remaining.values()) pool.forEach(release);
-    imported = script.value;
+    imported = script.value; projects.changed();
     renderRoles(); drawLines(); refresh(); say('可逐句编辑、生成和试听。');
   };
-  script.oninput = () => { if (!playlist.hidden) stopPlaylist(); refresh(); };
-  model.onchange = filter.onchange = () => { stopPlaylist(); refresh(); };
-  listen.onclick = () => { pause(); queue = auditionLines(); void nextInPlaylist(); };
+  dictionary.oninput = () => { stopPlaylist(); loadDictionary(); projects.changed(); refresh(); };
+  script.oninput = () => { projects.changed(); if (!playlist.hidden) stopPlaylist(); refresh(); };
+  model.onchange = () => { stopPlaylist(); autoCheck.checked = canVerify(); renderRoles(); projects.changed(); refresh(); };
+  filter.onchange = () => { stopPlaylist(); refresh(); };
+  listen.onclick = () => interact(async signal => {
+    stopPlaylist(); pause();
+    const blob = await assemble(auditionLines(), signal, 'wav');
+    if (container.hidden) return;
+    playlistURL = URL.createObjectURL(blob);
+    playlist.src = playlistURL; playlist.hidden = false;
+    try { await playlist.play(); }
+    catch (error) { if (error.name !== 'AbortError') throw new Error('请使用播放器的播放按钮继续试听。'); }
+  }, '试听音频已就绪。');
   container.addEventListener('studio-hidden', () => { stopPlaylist(); pause(); });
   generate.onclick = () => interact(signal => batch(lines.filter(line => !isCurrent(line)), (line, s) => synthesize(line, draft(line), s), '正在配音', signal), '待配台词均已生成。');
   verify.onclick = () => interact(signal => batch(lines.filter(line => isCurrent(line) && !line.take.check), review, '正在校对', signal), '已完成转写校对，请试听疑似差异处。');
-  save.onclick = () => interact(async signal => {
-    const blob = await assemble(lines, signal);
+  for (const [button, format] of [[save, 'wav'], [get('srt'), 'srt'], [get('vtt'), 'vtt']]) button.onclick = () => interact(async signal => {
+    const blob = await assemble(lines, signal, format);
     const url = URL.createObjectURL(blob), link = element('a');
-    link.href = url; link.download = '多角色配音.wav'; container.append(link); link.click(); link.remove();
+    link.href = url; link.download = '多角色配音.' + format; container.append(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
-  }, '已导出整篇 WAV。');
+  }, '已导出整篇 ' + format.toUpperCase() + '。');
   cancel.onclick = () => active?.abort();
   const describe = ({ id, text, role }) => ({ id, text, role });
   function findLine(id) {
@@ -453,16 +544,17 @@ export function mountDubbing(container, ctx) {
   ctx.dubbing = {
     listLines: () => lines.map(describe),
     reviseLine: ({ id, text, instructions, signal }) => run(async currentSignal => {
-      const line = findLine(id), request = draft(line);
+      if (local()) throw new Error('实时指导需要在脚本配音中选择 OpenAI 朗读模型。');
+      const line = findLine(id), revision = {};
       if (text !== undefined) {
         if (typeof text !== 'string') throw new Error('替换台词必须是文字。');
-        request.text = text.trim();
+        revision.text = text.trim();
       }
       if (instructions !== undefined) {
         if (typeof instructions !== 'string') throw new Error('朗读指导必须是文字。');
-        request.instructions = instructions.trim();
+        revision.instructions = instructions.trim();
       }
-      await synthesize(line, request, currentSignal);
+      await synthesize(line, draft({ ...line, ...revision }), currentSignal, revision);
       say('已更新并重新生成此句。');
       return describe(line);
     }, signal),
@@ -476,13 +568,68 @@ export function mountDubbing(container, ctx) {
       return describe(line);
     },
   };
+  function clear() {
+    stopPlaylist(); pause(); lines.forEach(release); lines = [];
+    localBindings.clear(); cloudBindings.clear(); script.value = imported = dictionary.value = ''; loadDictionary();
+    renderRoles(); drawLines(); refresh(); say('');
+  }
+  const projects = mountProjects(container, 'dubbing', {
+    signal: ctx.signal, clear,
+    capture() {
+      if (!script.value.trim()) throw new Error('请先填写配音稿。');
+      if (dictionaryError) throw new Error(dictionaryError);
+      if (lines.some(line => !Number.isInteger(line.pause) || line.pause < 0 || line.pause > 10000)) {
+        throw new Error('请将句末停顿设为 0 至 10000 的整数毫秒。');
+      }
+      if (dirtyScript() && lines.length) throw new Error('请先拆分修改后的配音稿，再保存项目。');
+      return { version: 1, script: script.value, model: model.value, dictionary: dictionary.value,
+        lines: lines.map(line => ({
+          text: line.text, role: line.role, instructions: line.instructions, pause: line.pause, voice: bindings().get(line.role),
+          ...(isCurrent(line) && { task: line.take.task, transcript: line.take.check?.transcript }),
+        })) };
+    },
+    async restore(data) {
+      const supported = models.some(item => item.id === data.model);
+      const restored = data.lines.map(({ role, instructions, text, pause }) => ({ role, instructions, text, pause, id: 'line-' + ++nextId }));
+      let missing = 0;
+      try {
+        for (const [index, record] of data.lines.entries()) {
+          if (!record.task) continue;
+          if (!supported) { missing++; continue; }
+          const response = await protectedFetch('/api/history/' + record.task + '/download', { signal: ctx.signal });
+          if (response.status === 404) { missing++; continue; }
+          if (!response.ok) throw new Error('读取项目音频失败，请重试。');
+          const blob = await response.blob();
+          ctx.signal.throwIfAborted();
+          if (blob.type !== 'audio/wav') { missing++; continue; }
+          restored[index].take = { task: record.task, blob, url: URL.createObjectURL(blob) };
+        }
+      } catch (error) { restored.forEach(release); throw error; }
+      clear();
+      lines = restored;
+      script.value = data.script; imported = lines.length ? script.value : '';
+      dictionary.value = data.dictionary; loadDictionary();
+      if (supported) model.value = data.model;
+      autoCheck.checked = false;
+      if (supported) for (const record of data.lines) bindings().set(record.role, record.voice);
+      renderRoles();
+      for (const [index, line] of lines.entries()) {
+        if (!line.take) continue;
+        line.take.signature = JSON.stringify(draft(line));
+        if (data.lines[index].transcript) setCheck(line, data.lines[index].transcript);
+      }
+      drawLines(); refresh();
+      if (!supported) return '原模型不可用，已恢复文字，请确认模型与音色再生成。';
+      if (missing) return missing + ' 句的历史音频不可用，请重新生成。';
+    },
+  });
   function dispose() {
     disposed = true; active?.abort(); stopPlaylist(); pause(); lines.forEach(release); lines = [];
-    bindings.clear(); views.clear(); list.replaceChildren(); script.value = ''; roleList.replaceChildren();
+    localBindings.clear(); cloudBindings.clear(); views.clear(); list.replaceChildren(); script.value = ''; roleList.replaceChildren();
   }
   ctx.signal?.addEventListener('abort', dispose, { once: true });
   if (ctx.signal?.aborted) dispose();
-  else if (!canSpeak) say('生成配音需要 OpenAI 合成权限和已配置的密钥。');
+
   refresh();
   return dispose;
 }

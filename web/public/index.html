@@ -273,7 +273,12 @@
           </header>
           <div class="transcript-sheet">
             <p id="transcript-empty">完成转写后，文字会显示在这里。</p>
-            <textarea id="transcript" aria-label="转写结果文本" rows="5" readonly hidden></textarea>
+            <textarea id="transcript" aria-label="转写结果文本" rows="5" hidden></textarea>
+          </div>
+          <div class="actions" id="transcript-actions" hidden>
+            <button type="button" class="secondary" id="save-revision">下载 TXT</button>
+            <button type="button" class="text-button" id="reset-revision">恢复原文</button>
+            <span class="empty-text">可直接改字。任务历史保留原文。</span>
           </div>
           <p class="message" id="copy-status" role="status"></p>
         </section>

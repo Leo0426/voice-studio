@@ -18,3 +18,15 @@
 .studio-main .heading { margin-bottom: 18px; }
 @media (max-width: 800px) { .review-grid { grid-template-columns: 1fr; } }
 @media (max-width: 620px) { .studio-tools { gap: 5px; } .studio-tools a { padding: 6px 10px; } }
+
+.project-panel { margin-bottom: 20px; padding: 14px 18px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.project-tools { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
+.project-tools label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; flex: 1 1 180px; min-width: 0; }
+.project-tools label:last-of-type { flex-basis: 240px; }
+.project-tools input, .transcript-edit input { min-width: 0; width: 100%; padding: 8px 10px; background: var(--well); color: var(--ink); border: 1px solid #515759; border-radius: 6px; font-size: 14px; }
+.project-tools button, .project-tools input { min-height: 41px; }
+.project-panel p:not(:empty) { margin-top: 8px; }
+.project-panel .error, .transcript-edit .error { color: #f1a996; }
+.studio-confirm { max-width: min(430px, 90vw); color: var(--ink); overflow-wrap: anywhere; }
+.studio-confirm::backdrop { background: #0009; }
+.project-panel .hint:empty, .transcript-edit .hint:empty { display: none; }

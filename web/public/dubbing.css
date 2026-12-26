@@ -21,3 +21,11 @@
 .dub-work [hidden] { display: none !important; }
 .dub-work .dub-auto { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .dub-work .dub-auto input { accent-color: var(--accent, #fac47a); width: 1rem; height: 1rem; }
+.dub-settings { display: grid; grid-template-columns: minmax(0, 1fr) 10rem; gap: .8rem; }
+.dub-settings input { min-width: 0; }
+.dub-work summary { color: var(--accent); }
+.dub-work details label { margin-top: .5rem; color: var(--muted); }
+.dub-reading { overflow-wrap: anywhere; }
+.dub-work [data-dub=warning]:empty { display: none; }
+@media (max-width: 540px) { .dub-settings { grid-template-columns: minmax(0, 1fr); } }
+.dub-toolbar input[type=file] { width: 100%; min-width: 0; max-width: 19rem; }

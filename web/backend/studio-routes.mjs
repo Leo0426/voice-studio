@@ -9,6 +9,15 @@ function reject(status, message) {
 
 export async function studioRequest({ path, url, req, res, signal, access, token, openai, live, readMultipart, readObject }) {
   access.requirePermissions(token);
+  const project = /^\/api\/studio\/projects\/(dubbing|transcript)(?:\/([a-f0-9-]{36}))?$/.exec(path);
+  if (project) {
+    const [, kind, id] = project;
+    if (req.method === 'GET') return access.readProjects(token, kind, id);
+    if (req.method === 'POST' || (id && req.method === 'DELETE')) {
+      const input = await readObject(req, 4 * 1024 * 1024);
+      return access.writeProject(token, kind, id, input, req.method === 'DELETE');
+    }
+  }
   if (req.method !== 'POST') reject(405, '该接口需要 POST 请求。');
   function authorize(...permissions) {
     access.requirePermissions(token, ...permissions);

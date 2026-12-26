@@ -221,10 +221,27 @@ function fileError(file) {
   return '';
 }
 
+let originalTranscript = '';
+function refreshRevision() {
+  const value = el('transcript').value;
+  el('save-revision').disabled = el('copy').disabled = !value.trim();
+  el('reset-revision').disabled = value === originalTranscript;
+  message('copy-status', value === originalTranscript ? '' : '已修改，切换文件或重新转写前请复制或下载。');
+}
+el('transcript').oninput = refreshRevision;
+el('reset-revision').onclick = () => { el('transcript').value = originalTranscript; refreshRevision(); };
+el('save-revision').onclick = () => {
+  const link = document.createElement('a');
+  link.download = (selected?.name.replace(/\.[^.]*$/, '') || '转写结果') + '.txt';
+  link.href = URL.createObjectURL(new Blob([el('transcript').value], { type: 'text/plain;charset=utf-8' }));
+  link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+};
+
 function selectFile(file) {
   if (!file) return;
   selected = file;
-  el('transcript').value = '';
+  el('transcript-actions').hidden = true;
+  el('transcript').value = originalTranscript = '';
   el('transcript').hidden = true;
   el('transcript-empty').hidden = false;
   el('copy').disabled = true;
@@ -273,7 +290,9 @@ async function transcribe() {
     const empty = !el('transcript').value;
     el('transcript').hidden = empty;
     el('transcript-empty').hidden = !empty;
-    el('copy').disabled = empty;
+    originalTranscript = el('transcript').value;
+    el('transcript-actions').hidden = empty;
+    refreshRevision();
     if (!cloud && config?.transcription) {
       config.transcription.modelInstalled = true;
       el('transcription-setup').hidden = true;

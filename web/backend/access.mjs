@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { accountDatabase } from './setup-code.mjs';
+import { createStudioProjects } from './studio-projects.mjs';
 import { createPersonalTasks } from './personal-tasks.mjs';
 
 export const PERMISSIONS = Object.freeze([
@@ -648,6 +649,7 @@ export function createAccessStore({ filename = accountDatabase(), now = Date.now
   }
 
   return {
+    ...createStudioProjects({ db, now, transaction, readSnapshot, requirePermissions }),
     ...createPersonalTasks({ db, now, transaction, readSnapshot, requirePermissions }),
     studioVoices(token) {
       return readSnapshot(() => {

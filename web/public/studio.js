@@ -6,7 +6,7 @@ import { mountLive } from './live-studio.js';
 
 const page = new AbortController();
 const tabs = [
-  { id: 'dubbing', permissions: ['tts.openai'], mount: mountDubbing },
+  { id: 'dubbing', permissions: ['tts.openai', 'tts.local'], mount: mountDubbing },
   { id: 'review', permissions: ['stt.openai'], mount: mountReview },
   { id: 'transcript', permissions: ['stt.openai', 'stt.local'], mount: mountTranscript },
   { id: 'live', permissions: ['stt.openai', 'voices.manage'], mount: mountLive },
