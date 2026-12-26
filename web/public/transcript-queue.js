@@ -1,4 +1,5 @@
 import { requestTranscript, stamp, transcriptText } from './transcript-core.js';
+import { validateTranscript } from './transcript-editor.js';
 import { uniqueNames } from './studio-archive.js';
 
 const maxFileBytes = 512 * 1024 * 1024;
@@ -125,6 +126,35 @@ export class TranscriptQueue {
       if (!this.#signal.aborted) this.#update();
     }
   }
+}
+
+// 一份结果对应一个新项目。已成功的项目不重复写入，单份格式问题允许修正后再存。
+export async function saveTranscriptCopies(items, write, progress, signal) {
+  const next = uniqueNames();
+  const tasks = items.filter(item => item.state === 'done')
+    .map(item => ({ item, title: next(item.file.name) }))
+    .filter(({ item }) => item.include !== false && !item.project);
+  let saved = 0, failed = 0;
+  for (const { item, title } of tasks) {
+    signal.throwIfAborted();
+    const { rows, timed } = item.result;
+    let valid = false;
+    try {
+      validateTranscript(rows, timed);
+      valid = true;
+      item.project = await write(item, { version: 1, filename: item.file.name, rows, timed }, title);
+      item.message = '';
+      saved++;
+    } catch (error) {
+      signal.throwIfAborted();
+      item.message = '保存失败 · ' + error.message;
+      failed++;
+      if (valid && ![400, 413].includes(error.status)) throw error;
+    } finally {
+      if (!signal.aborted) progress(item, saved + failed, tasks.length);
+    }
+  }
+  return { saved, failed };
 }
 
 export function exportTranscripts(items, formats) {

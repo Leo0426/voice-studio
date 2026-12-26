@@ -1,6 +1,7 @@
 import { confirmStudio, mountProjects } from './studio-projects.js';
 import { importSubtitles, mountTranscriptEditor, validateTranscript } from './transcript-editor.js';
 import { downloadBlob } from './studio-archive.js';
+import { saveTranscriptCopies } from './transcript-queue.js';
 import { audioTypes, stamp, transcriptSettings, requestTranscript, transcriptionFields, transcriptText } from './transcript-core.js';
 
 export { readTranscriptEvents, subtitles } from './transcript-core.js';
@@ -37,7 +38,7 @@ export function mountTranscript(container, ctx) {
       const opened = await ctx.dubbing.fromTranscript(editor.read(), filename);
       if (opened) location.hash = 'dubbing';
     } catch (error) { status.textContent = error.message; status.classList.add('error'); }
-    finally { get('dub').disabled = false; }
+    finally { if (!signal.aborted) get('dub').disabled = false; }
   };
   const settings = transcriptSettings(container, ctx, update);
   let attached;
@@ -63,6 +64,11 @@ export function mountTranscript(container, ctx) {
   }
   const projects = mountProjects(container, 'transcript', {
     signal,
+    saved(item) {
+      ctx.forgetBatchProject?.(item.id);
+      attached?.update(editor.snapshot(), item);
+    },
+    removed(id) { ctx.forgetBatchProject?.(id); },
     capture() { return { version: 1, filename, ...editor.read() }; },
     clear() { file.value = ''; clearAudio(); reset(); },
     restore(data) {
@@ -72,13 +78,15 @@ export function mountTranscript(container, ctx) {
       return '已打开 ' + data.filename + '。项目不含原录音，可重新选择文件回听。';
     },
   });
+  ctx.saveTranscripts = (items, progress) => projects.saveCopies(write => saveTranscriptCopies(items,
+    (item, content, title) => write(content, title, attached?.item === item), progress, signal));
   ctx.openTranscript = async (item, onEdit) => {
     if (operation || projects.busy) throw new Error('请先完成当前转写或项目操作。');
     if (projects.dirty && !await confirmStudio(document.body, '打开批量结果将替换当前转写编辑区。批量修订仍保留在本次队列中，其他未保存的内容将丢失。', '继续打开')) return;
     signal.throwIfAborted();
-    projects.reset(); reset(); clearAudio(); file.value = '';
+    projects.reset(item.project); reset(); clearAudio(); file.value = '';
     source = URL.createObjectURL(item.file); player.src = source; player.hidden = false;
-    attached = { update: onEdit };
+    attached = { item, update: onEdit };
     complete(item.result.rows.map(row => ({ ...row })), item.result.timed, item.file.name);
     status.textContent = '正在校订「' + item.file.name + '」。修改同步至本次批量导出，可另存为个人项目。';
     location.hash = 'transcript';
@@ -114,13 +122,16 @@ export function mountTranscript(container, ctx) {
     if (input.size > 4 * 1024 * 1024) { status.textContent = '请导入不超过 4 MiB 的字幕文件。'; return; }
     try {
       operation = new AbortController(); update();
-      const rows = importSubtitles(await input.text());
+      const rows = importSubtitles(new TextDecoder('utf-8', { fatal: true }).decode(await input.arrayBuffer()));
+      if (operation.signal.aborted) return;
       if (projects.dirty && !await confirmStudio(container, '导入字幕会替换当前未保存的文字。', '继续导入')) return;
       signal.throwIfAborted();
       projects.reset(); reset(); complete(rows, true, input.name); projects.changed();
       status.textContent = '已导入 ' + rows.length + ' 段。可选择原录音回听。';
-    } catch (error) { status.textContent = error.message; status.classList.add('error'); }
-    finally { operation = null; update(); }
+    } catch (error) {
+      status.textContent = error instanceof TypeError ? '请使用 UTF-8 编码的字幕文件。' : error.message;
+      status.classList.add('error');
+    } finally { operation = null; if (!signal.aborted) update(); }
   };
   player.addEventListener('timeupdate', () => {
     if (stopAt != null && player.currentTime >= stopAt) { stopAt = null; player.pause(); }

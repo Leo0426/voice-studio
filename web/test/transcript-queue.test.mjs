@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { crc32 } from 'node:zlib';
-import { TranscriptQueue, checkRecording, transcribeRecording, exportTranscripts } from '../public/transcript-queue.js';
+import { TranscriptQueue, checkRecording, transcribeRecording, exportTranscripts, saveTranscriptCopies } from '../public/transcript-queue.js';
 import { createArchive } from '../public/studio-archive.js';
 import { readTranscriptEvents, transcriptText } from '../public/transcript-core.js';
 
@@ -9,6 +9,40 @@ const recording = name => new File(['sample'], name, { type: 'audio/wav' });
 const plain = text => ({ rows: [{ text }], timed: false });
 const timed = { rows: [{ start: 1, end: 1.4, speaker: '小林', text: '开场' }], timed: true };
 const queueFor = (process, signal = new AbortController().signal) => new TranscriptQueue({ process, signal, update() {} });
+
+test('批量另存项目只提交勾选的修订稿，独立命名，修正错误后只重试未保存项', async () => {
+  const done = result => ({ file: recording('采访.wav'), state: 'done', result });
+  const items = [done(timed), done(plain('')), done(plain('修订内容')), { ...done(plain('未选中')), include: false },
+    { file: recording('失败.wav'), state: 'failed' }];
+  const calls = [];
+  const write = async (item, content, title) => {
+    calls.push({ title, content });
+    return { id: String(calls.length), title };
+  };
+  const save = () => saveTranscriptCopies(items, write, () => {}, new AbortController().signal);
+  assert.deepEqual(await save(), { saved: 2, failed: 1 });
+  assert.deepEqual(calls, [
+    { title: '采访.wav', content: { version: 1, filename: '采访.wav', ...timed } },
+    { title: '采访.wav (3)', content: { version: 1, filename: '采访.wav', ...plain('修订内容') } },
+  ]);
+  assert.match(items[1].message, /第 1 段/);
+  items[1].result = plain('补回正文');
+  assert.deepEqual(await save(), { saved: 1, failed: 0 });
+  assert.equal(calls.at(-1).title, '采访.wav (2)');
+  assert.equal(items[1].message, '');
+  assert.deepEqual(await save(), { saved: 0, failed: 0 });
+});
+
+test('项目容量已满或会话终止后停止批量另存，保留已成功的项目', async () => {
+  const items = ['甲','乙','丙'].map(name => ({ file: recording(name), state: 'done', result: plain(name) }));
+  const save = async (item, content, title) => {
+    if (title === '乙') throw Object.assign(new Error('项目已满'), { status: 409 });
+    return { id: title, title };
+  };
+  await assert.rejects(saveTranscriptCopies(items, save, () => {}, new AbortController().signal), /项目已满/);
+  assert.deepEqual(items.map(item => item.project?.id), ['甲', undefined, undefined]);
+  await assert.rejects(saveTranscriptCopies(items, save, () => {}, AbortSignal.abort()), { name: 'AbortError' });
+});
 
 test('逐个处理，单项失败不影响后续，重试时不会重复提交成功项', async () => {
   const calls = [];

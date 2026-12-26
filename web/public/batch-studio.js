@@ -4,6 +4,7 @@ import { createArchive, downloadBlob } from './studio-archive.js';
 import { confirmStudio } from './studio-projects.js';
 
 const labels = { pending: '待处理', running: '处理中', done: '已完成', failed: '失败', cancelled: '已取消' };
+const durationLabel = seconds => seconds < 1 ? Math.max(1, Math.round(seconds * 1000)) + ' 毫秒' : stamp(seconds).split('.')[0];
 const button = (text, action) => {
   const el = document.createElement('button');
   el.className = 'text-button';
@@ -27,7 +28,7 @@ export function mountBatch(container, ctx) {
         <button class="secondary" data-id="pause" hidden>本条完成后暂停</button>
         <button class="secondary" data-id="stop" hidden>停止</button>
       </div>
-      <p class="message">仅处理点击开始时的待处理文件。离开工作室会中断队列，已完成的原文可在任务历史中下载。</p>
+      <p class="message">只处理本次开始时的待处理文件。离开工作室会清空队列。原文可从任务历史下载，请先保存字幕和修订稿。</p>
     </div>
     <div class="card batch-work">
       <div class="card-head"><h2>处理队列</h2><button class="text-button" data-id="clear">清空队列</button></div>
@@ -36,7 +37,7 @@ export function mountBatch(container, ctx) {
       <progress data-id="progress" aria-label="已处理文件数" hidden></progress>
       <ol data-id="list" class="batch-list"></ol>
       <div class="batch-export" data-id="export" hidden>
-        <div class="card-head"><h3>打包勾选的结果</h3><button class="text-button" data-id="toggle">取消全选</button></div>
+        <div class="card-head"><h3>保存勾选的结果</h3><button class="text-button" data-id="toggle">取消全选</button></div>
         <div class="actions">
           <label><input type="checkbox" value="txt" checked> TXT</label>
           <label><input type="checkbox" value="srt" checked> SRT</label>
@@ -44,6 +45,8 @@ export function mountBatch(container, ctx) {
           <button class="secondary" data-id="download">下载 ZIP</button>
         </div>
         <p class="message" data-id="formats"></p>
+        <div class="actions"><button class="secondary" data-id="save">另存为个人项目</button></div>
+        <p class="message">每份新建一个「长录音与字幕」项目，保留修订和时间码，不存原声。跳过本次队列中已保存且未再修改的结果。</p>
       </div>
       <p data-id="status" class="message" role="status"></p>
     </div>
@@ -54,7 +57,7 @@ export function mountBatch(container, ctx) {
   const queue = new TranscriptQueue({ signal: ctx.signal, update });
   const settings = transcriptSettings(container, ctx, update, true);
   const views = new Map();
-  let exporting = false, measuring = false;
+  let exporting = false, measuring = false, saving = false;
   const selectedItems = () => queue.items.filter(job => job.state === 'done' && job.include !== false);
   function totals() {
     const bytes = queue.items.reduce((sum, job) => sum + job.file.size, 0);
@@ -62,7 +65,7 @@ export function mountBatch(container, ctx) {
     const duration = known.reduce((sum, job) => sum + job.duration, 0);
     const time = known.length === queue.items.length ? '总时长 ' : '已读取 ' + known.length + ' 份时长，共 ';
     get('totals').textContent = queue.items.length ? (bytes < 1048576 ? Math.ceil(bytes / 1024) + ' KiB' : (bytes / 1048576).toFixed(1) + ' MiB') +
-      (known.length ? ' · ' + time + stamp(duration).slice(0, 8) : '') : '';
+      (known.length ? ' · ' + time + durationLabel(duration) : '') : '';
   }
   // 仅用本机播放器读元数据，不支持的格式交给 FFmpeg 在实际转写时判断。
   async function measure() {
@@ -94,13 +97,15 @@ export function mountBatch(container, ctx) {
     } finally { measuring = false; }
   }
   function say(message, error = false) {
+    if (ctx.signal.aborted) return;
     get('status').textContent = message;
     get('status').classList.toggle('error', error);
   }
   async function edit(item) {
     try {
-      await ctx.openTranscript(item, result => {
-        item.result = result; item.edited = true;
+      await ctx.openTranscript(item, (result, project) => {
+        item.result = result; item.project = project; item.message = '';
+        if (!project) { item.edited = true; item.exported = false; }
         if (views.has(item)) update(item);
       });
     } catch (error) { say(error.message, true); }
@@ -116,10 +121,13 @@ export function mountBatch(container, ctx) {
     }
     const state = row.querySelector('small');
     const size = item.file.size < 1048576 ? Math.ceil(item.file.size / 1024) + ' KiB' : (item.file.size / 1048576).toFixed(2) + ' MiB';
-    state.textContent = [labels[item.state], size, item.duration > 0 && stamp(item.duration).slice(0, 8),
+    state.textContent = [labels[item.state], size, item.duration > 0 && durationLabel(item.duration),
       item.state !== 'pending' && (item.local ? '本地' : 'OpenAI'),
-      item.result?.timed && item.result.rows.length + ' 段字幕', item.edited && '已校订'].filter(Boolean).join(' · ');
+      item.result?.timed && item.result.rows.length + ' 段字幕', item.edited && '已校订',
+      item.project && '已保存至「' + item.project.title + '」'].filter(Boolean).join(' · ');
+    row.inert = saving && item.state === 'done';
     row.querySelector('p').textContent = item.message;
+    row.querySelector('p').classList.toggle('error', item.state === 'done' && Boolean(item.message));
     if (row.dataset.state === item.state) {
       if (item.state === 'done') row.querySelector('input').checked = item.include !== false;
       return;
@@ -134,7 +142,7 @@ export function mountBatch(container, ctx) {
     if (item.state === 'done') {
       const select = document.createElement('input');
       select.type = 'checkbox'; select.checked = item.include !== false;
-      select.setAttribute('aria-label', '导出 ' + item.file.name);
+      select.setAttribute('aria-label', '选择 ' + item.file.name);
       select.onchange = () => { item.include = select.checked; update(item); };
       actions.append(select, button('校订', () => edit(item)));
     }
@@ -171,10 +179,14 @@ export function mountBatch(container, ctx) {
     start.textContent = counts.pending ? '开始处理 ' + counts.pending + ' 个文件' : '开始处理';
     get('pause').hidden = get('stop').hidden = !queue.running;
     get('pause').textContent = queue.pausing ? '取消暂停' : '本条完成后暂停';
-    get('clear').disabled = !size || queue.running || exporting;
+    get('clear').disabled = !size || queue.running || exporting || saving;
     get('export').hidden = !counts.done;
     const selected = Array.from(get('export').querySelectorAll('input:checked'), input => input.value);
     const checked = selectedItems();
+    const unsaved = checked.filter(job => !job.project).length;
+    get('save').disabled = saving || !unsaved;
+    get('save').textContent = unsaved ? '另存为个人项目（' + unsaved + '）' : '另存为个人项目';
+    get('toggle').disabled = saving;
     get('toggle').textContent = checked.length === counts.done ? '取消全选' : '全选';
     const timed = checked.filter(job => job.result.timed).length;
     const text = selected.includes('txt') ? checked.length : 0;
@@ -211,20 +223,42 @@ export function mountBatch(container, ctx) {
     for (const job of queue.items) if (job.state === 'done') job.include = select;
     update();
   };
+  ctx.forgetBatchProject = id => {
+    for (const job of queue.items) {
+      if (job.project?.id === id) { job.project = undefined; update(job); }
+    }
+  };
+  get('save').onclick = async () => {
+    saving = true; update();
+    try {
+      const { saved, failed } = await ctx.saveTranscripts(queue.items, (item, count, total) => {
+        update(item);
+        say('正在保存项目 ' + count + ' / ' + total);
+      });
+      say('已另存 ' + saved + ' 个项目，可在「长录音与字幕」打开。' + (failed ? '另有 ' + failed + ' 份保存失败，请检查对应文件。' : ''), Boolean(failed));
+    } catch (error) {
+      if (!ctx.signal.aborted) say(error.message, true);
+    } finally { saving = false; update(); }
+  };
   get('download').onclick = async () => {
     const formats = Array.from(get('export').querySelectorAll('input:checked'), input => input.value);
     try {
       exporting = true; update();
-      const files = exportTranscripts(selectedItems(), formats);
+      const selected = selectedItems().map(item => ({ item, result: item.result }));
+      const files = exportTranscripts(selected.map(entry => entry.item), formats);
       say('正在打包…');
       const zip = await createArchive(files, ctx.signal);
       downloadBlob(zip, '批量转写.zip');
+      for (const { item, result } of selected) {
+        if (item.result === result && (result.timed ? formats.some(f => f !== 'txt') : formats.includes('txt'))) item.exported = true;
+      }
       say('已打包 ' + files.length + ' 份文件。');
     } catch (error) { say(error.message, true); }
     finally { exporting = false; update(); }
   };
   window.addEventListener('beforeunload', event => {
-    if (queue.running) { event.preventDefault(); event.returnValue = true; }
+    const unsaved = queue.items.some(item => !item.project && !item.exported && (item.edited || item.result?.timed));
+    if (queue.running || saving || exporting || unsaved) { event.preventDefault(); event.returnValue = true; }
   }, { signal: ctx.signal });
   ctx.signal.addEventListener('abort', () => views.clear(), { once: true });
   update();

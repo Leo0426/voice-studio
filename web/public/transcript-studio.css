@@ -33,7 +33,7 @@
 .batch-list li { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; padding:14px 0; border-bottom:1px solid var(--line); }
 .batch-list li > div:first-child { min-width:0; flex:1 1 190px; display:grid; gap:4px; overflow-wrap:anywhere; }
 .batch-list li[data-state=running] strong { color:var(--accent); }
-.batch-list li[data-state=failed] p { color:#f1a996; }
+.batch-list li[data-state=failed] p, .batch-list p.error { color:#f1a996; }
 .batch-list li[data-state=done] small { color:#99c9b0; }
 .batch-list li p { font-size:13px; }
 .batch-list li p:empty { display:none; }

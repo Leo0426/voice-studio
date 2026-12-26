@@ -13,7 +13,7 @@ export function confirmStudio(container, message, action) {
   });
 }
 
-export function mountProjects(container, kind, { signal, capture, restore, clear }) {
+export function mountProjects(container, kind, { signal, capture, restore, clear, saved, removed }) {
   const path = '/api/studio/projects/' + kind;
   const panel = document.createElement('div');
   panel.className = 'project-panel';
@@ -58,8 +58,8 @@ export function mountProjects(container, kind, { signal, capture, restore, clear
     dirty = true;
     say('有未保存的更改');
   }
-  function reset() {
-    current = null; dirty = false; title.value = ''; list.value = ''; say(''); update();
+  function reset(item = null) {
+    current = item; dirty = false; title.value = item?.title || ''; list.value = item?.id || ''; say(''); update();
   }
   title.oninput = changed;
   list.onchange = update;
@@ -72,16 +72,49 @@ export function mountProjects(container, kind, { signal, capture, restore, clear
       method, signal: requestSignal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || '项目操作失败。');
+    if (!res.ok) throw Object.assign(new Error(data.error || '项目操作失败。'), { status: res.status });
     requestSignal.throwIfAborted();
     return data;
   }
-  async function run(work) {
-    if (locked || busy) return;
+  async function exclusive(work) {
+    if (locked || busy) throw new Error('请先完成当前项目操作。');
     busy = true; editor.inert = true; update();
-    try { await work(); }
-    catch (error) { if (!signal.aborted) say(error.message, true); }
+    try { return await work(); }
     finally { busy = false; editor.inert = false; update(); }
+  }
+  async function run(work) {
+    try { await exclusive(work); }
+    catch (error) { if (!signal.aborted) say(error.message, true); }
+  }
+  async function write(content, name, existing) {
+    const item = await request(existing?.id, 'POST', {
+      title: name.replace(/[\p{Cc}]/gu, ' ').slice(0, 100), revision: existing?.revision, content,
+    });
+    projects = [item, ...projects.filter(entry => entry.id !== item.id)];
+    return item;
+  }
+  function saveCopies(work) {
+    return exclusive(async () => {
+      initial = false;
+      let selected = list.value;
+      try {
+        return await work(async (content, name, active) => {
+          const preferred = active && title.value.trim() !== current?.title ? title.value.trim() : '';
+          const base = preferred || name;
+          let next = base, n = 1;
+          while (projects.some(item => item.title === next)) {
+            const suffix = ' (' + ++n + ')';
+            next = base.slice(0, 100 - suffix.length) + suffix;
+          }
+          const item = await write(content, next);
+          if (active) {
+            reset(item); selected = item.id;
+            say('已从批量转写另存为个人项目。');
+          }
+          return item;
+        });
+      } finally { if (!signal.aborted) render(selected); }
+    });
   }
   const canReplace = () => !dirty || confirmStudio(container, '当前修改尚未保存，继续将丢弃这些修改。', '丢弃修改');
   for (const action of ['save', 'copy']) button(action).onclick = () => run(async () => {
@@ -89,8 +122,8 @@ export function mountProjects(container, kind, { signal, capture, restore, clear
     const existing = action === 'save' ? current : null;
     const name = title.value.trim() || content.filename || content.script?.trim().split('\n')[0].slice(0, 30) || '未命名项目';
     say('正在保存…');
-    current = await request(existing?.id, 'POST', { title: name.replace(/[\p{Cc}]/gu, ' ').slice(0, 100), revision: existing?.revision, content });
-    projects = [current, ...projects.filter(item => item.id !== current.id)];
+    current = await write(content, name, existing);
+    saved?.(current);
     title.value = current.title; dirty = false; render(current.id);
     say('已保存到个人账号 · ' + new Date(current.updated).toLocaleTimeString());
   });
@@ -121,6 +154,7 @@ export function mountProjects(container, kind, { signal, capture, restore, clear
     if (!await confirmStudio(container, '删除项目「' + item.title + '」？个人任务历史将保留。', '删除项目')) return;
     await request(item.id, 'DELETE', { revision: item.revision });
     projects = projects.filter(p => p.id !== item.id);
+    removed?.(item.id);
     if (item.id === current?.id) { current = null; dirty = true; }
     render(current?.id); say('已删除保存的项目，当前编辑内容仍在页面中。');
   });
@@ -133,5 +167,5 @@ export function mountProjects(container, kind, { signal, capture, restore, clear
   request().then(data => { if (initial) { projects = data.projects; render(current?.id); } })
     .catch(() => { if (initial && !signal.aborted) say('未能读取项目，请刷新列表。', true); });
   panel.addEventListener('click', event => { if (event.target.closest('button')) initial = false; }, true);
-  return { changed, reset, lock(value) { locked = value; update(); }, get busy() { return busy; }, get dirty() { return dirty; } };
+  return { changed, reset, saveCopies, lock(value) { locked = value; update(); }, get busy() { return busy; }, get dirty() { return dirty; } };
 }

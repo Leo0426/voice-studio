@@ -1,7 +1,7 @@
 import { validateTranscript } from './transcript-editor.js';
 import { protectedFetch } from './session.js';
 
-export const audioTypes = 'audio/*,video/mp4,video/webm,.m4a,.mpga,.flac,.caf,.aiff';
+export const audioTypes = 'audio/*,video/mp4,video/webm,.mov,.mkv,.m4a,.mpga,.flac,.caf,.aiff,.opus,.ogg';
 export function stamp(seconds, decimal = '.') {
   const ms = Math.round(seconds * 1000);
   const pad = n => String(n).padStart(2, '0');
