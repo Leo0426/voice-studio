@@ -8,9 +8,13 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env.local web/server.mjs",
     "setup-code": "node --env-file-if-exists=.env.local scripts/setup-code.mjs",
-    "test": "node --test web/test/*.test.mjs"
+    "test": "node --test web/test/*.test.mjs",
+    "test:studio": "node --test web/test/browser/*.test.mjs"
   },
   "dependencies": {
     "@auth-center/oidc": "file:vendor/auth-center-oidc"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
   }
 }
