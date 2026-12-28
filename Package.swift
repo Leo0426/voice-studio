@@ -2,13 +2,13 @@
 import PackageDescription
 
 let package = Package(
-    name: "qwen3-tts-client",
+    name: "voice-studio",
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "TTSCore", targets: ["TTSCore"]),
         .library(name: "TTSEngineMLX", targets: ["TTSEngineMLX"]),
-        .executable(name: "Qwen3TTSApp", targets: ["Qwen3TTSApp"]),
-        .executable(name: "QwenTTSBridge", targets: ["QwenTTSBridge"]),
+        .executable(name: "VoiceStudioApp", targets: ["VoiceStudioApp"]),
+        .executable(name: "VoiceStudioBridge", targets: ["VoiceStudioBridge"]),
     ],
     dependencies: [
         .package(url: "https://github.com/Blaizzy/mlx-audio-swift.git", from: "0.1.3"),
@@ -36,12 +36,12 @@ let package = Package(
                 .product(name: "HuggingFace", package: "swift-huggingface"),
             ]
         ),
-        .executableTarget(name: "Qwen3TTSApp", dependencies: ["TTSCore", "TTSEngineMLX", "SpeechToText", "OpenAISpeech"]),
-        .executableTarget(name: "QwenTTSBridge", dependencies: ["TTSCore", "TTSEngineMLX", "SpeechToText"]),
+        .executableTarget(name: "VoiceStudioApp", dependencies: ["TTSCore", "TTSEngineMLX", "SpeechToText", "OpenAISpeech"]),
+        .executableTarget(name: "VoiceStudioBridge", dependencies: ["TTSCore", "TTSEngineMLX", "SpeechToText"]),
         .testTarget(name: "TTSCoreTests", dependencies: ["TTSCore"]),
         .testTarget(name: "OpenAISpeechTests", dependencies: ["OpenAISpeech"]),
         // AppModel 状态机测试：全程假引擎，不触发 MLX 推理（链接 MLX 但不加载 metallib）
-        .testTarget(name: "AppModelTests", dependencies: ["Qwen3TTSApp"]),
+        .testTarget(name: "AppModelTests", dependencies: ["VoiceStudioApp"]),
     ],
     swiftLanguageModes: [.v5]
 )

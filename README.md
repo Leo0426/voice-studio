@@ -203,7 +203,7 @@ docker compose -f deploy/nas/compose.yaml exec -T app npm run setup-code
 - `Sources/TTSCore/` 与 `Sources/TTSEngineMLX/` 负责文本分段、Qwen 合成与音频输出。
 - `Sources/SpeechToText/` 使用 Whisper 在本地识别音频。
 - `Sources/OpenAISpeech/` 与 `web/backend/openai.mjs` 提供原生语音协议实现和共享工作台服务的 OpenAI 请求处理。
-- `Sources/Qwen3TTSApp/` 提供原生界面，`Sources/QwenTTSBridge/` 将相同引擎提供给本地网页。
+- `Sources/VoiceStudioApp/` 提供原生界面，`Sources/VoiceStudioBridge/` 将相同引擎提供给本地网页。
 - `web/` 包含浏览器界面及本地 HTTP 服务，`npm test` 验证请求处理和转换程序调用。
 
 工作室浏览器测试使用隔离的内存数据库、测试音频和模拟响应，不需要真实模型或 API 密钥。安装开发依赖和两个测试浏览器后运行。

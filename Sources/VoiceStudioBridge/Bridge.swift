@@ -5,7 +5,7 @@ import TTSEngineMLX
 
 /// 网页与原生客户端共用本机模型、预置音色及推理实现。
 @main
-enum QwenTTSBridge {
+enum VoiceStudioBridge {
     private struct Request: Decodable {
         let text: String
         let voice: String

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import TTSCore
-@testable import Qwen3TTSApp
+@testable import VoiceStudioApp
 
 struct DeviceTaskHistoryTests {
     private let origin = URL(string: "http://127.0.0.1:33009")!

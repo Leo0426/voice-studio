@@ -24,7 +24,7 @@ fi
 
 if [[ "${1:-}" != "--skip-build" ]]; then
   echo "==> xcodebuild Release"
-  for scheme in Qwen3TTSApp QwenTTSBridge; do
+  for scheme in VoiceStudioApp VoiceStudioBridge; do
     xcodebuild build -scheme "$scheme" -configuration Release \
       -destination 'platform=macOS,arch=arm64' \
       -derivedDataPath .xcbuild -clonedSourcePackagesDirPath .build \
@@ -32,14 +32,14 @@ if [[ "${1:-}" != "--skip-build" ]]; then
   done
 fi
 
-[[ -x "$PRODUCTS/Qwen3TTSApp" ]] || { echo "找不到构建产物 $PRODUCTS/Qwen3TTSApp"; exit 1; }
-[[ -x "$PRODUCTS/QwenTTSBridge" ]] || { echo "找不到构建产物 $PRODUCTS/QwenTTSBridge"; exit 1; }
+[[ -x "$PRODUCTS/VoiceStudioApp" ]] || { echo "找不到构建产物 $PRODUCTS/VoiceStudioApp"; exit 1; }
+[[ -x "$PRODUCTS/VoiceStudioBridge" ]] || { echo "找不到构建产物 $PRODUCTS/VoiceStudioBridge"; exit 1; }
 
 echo "==> 组装 $APP"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
-cp "$PRODUCTS/Qwen3TTSApp" "$PRODUCTS/QwenTTSBridge" "$APP/Contents/MacOS/"
+cp "$PRODUCTS/VoiceStudioApp" "$PRODUCTS/VoiceStudioBridge" "$APP/Contents/MacOS/"
 # SPM 资源 bundle（含 mlx-swift_Cmlx.bundle 里的 default.metallib）放进 Resources，
 # SPM 生成的 bundle 定位代码会在 Bundle.main.resourceURL 下查找
 for bundle in "$PRODUCTS"/*.bundle; do
@@ -63,7 +63,7 @@ cat > "$APP/Contents/Info.plist" << PLIST
     <key>CFBundleName</key><string>Voice Studio</string>
     <key>CFBundleDisplayName</key><string>Voice Studio</string>
     <key>CFBundleIdentifier</key><string>dev.leolu.qwen3-tts</string>
-    <key>CFBundleExecutable</key><string>Qwen3TTSApp</string>
+    <key>CFBundleExecutable</key><string>VoiceStudioApp</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleShortVersionString</key><string>${VERSION}</string>
     <key>CFBundleVersion</key><string>${BUILD_NUMBER}</string>

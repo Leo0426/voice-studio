@@ -797,7 +797,7 @@ final class AppModel {
         if #available(macOS 15, *) {
             panel.showsContentTypes = true
         }
-        panel.nameFieldStringValue = "qwen3-tts-\(Self.fileTimestamp()).wav"
+        panel.nameFieldStringValue = "voice-studio-\(Self.fileTimestamp()).wav"
         guard panel.runModal() == .OK else { return nil }
         return panel.url
     }

@@ -32,7 +32,7 @@ final class LocalWorkspaceService {
         let resources = bundle.resourceURL?.appendingPathComponent("AccessService")
         var node = resources?.appendingPathComponent("bin/node")
         var script = resources?.appendingPathComponent("web/server.mjs")
-        var bridge = bundle.executableURL?.deletingLastPathComponent().appendingPathComponent("QwenTTSBridge")
+        var bridge = bundle.executableURL?.deletingLastPathComponent().appendingPathComponent("VoiceStudioBridge")
         #if DEBUG
         // swift run 的开发产物不带 .app 资源，使用同一仓库的服务入口。
         if bundle.bundleURL.pathExtension != "app" {
@@ -41,7 +41,7 @@ final class LocalWorkspaceService {
             node = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map {
                 URL(fileURLWithPath: String($0)).appendingPathComponent("node")
             }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
-            bridge = root.appendingPathComponent(".xcbuild/Build/Products/Release/QwenTTSBridge")
+            bridge = root.appendingPathComponent(".xcbuild/Build/Products/Release/VoiceStudioBridge")
         }
         #endif
         guard let node, let script, FileManager.default.isExecutableFile(atPath: node.path),
@@ -52,7 +52,7 @@ final class LocalWorkspaceService {
         let process = Process(), output = Pipe(), keepAlive = Pipe()
         var env = ProcessInfo.processInfo.environment
         env["PORT"] = "0"
-        env["QWEN_BRIDGE"] = bridge?.path
+        env["VOICE_STUDIO_BRIDGE"] = bridge?.path
         env["VOICE_STUDIO_DESKTOP_CHILD"] = "1"
         env.removeValue(forKey: "NODE_OPTIONS")
         process.executableURL = node

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import TTSCore
-@testable import Qwen3TTSApp
+@testable import VoiceStudioApp
 
 /// AppModel 状态机测试：全程 FakeInferenceEngine，隔离的 UserDefaults 与临时目录。
 @MainActor

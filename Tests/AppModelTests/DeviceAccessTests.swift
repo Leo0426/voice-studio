@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import Qwen3TTSApp
+@testable import VoiceStudioApp
 
 @MainActor struct DeviceAccessTests {
     @Test func eachOperationNeedsItsOwnCurrentGrant() {

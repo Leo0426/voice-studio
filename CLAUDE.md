@@ -9,7 +9,7 @@
 ```sh
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift run Qwen3TTSApp
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift run VoiceStudioApp
 ```
 
 Xcode 26 的 Metal 工具链是独立组件；如遇 `Failed to load the default metallib`，运行：
@@ -18,7 +18,7 @@ Xcode 26 的 Metal 工具链是独立组件；如遇 `Failed to load the default
 **引入 MLX 依赖后**：SwiftPM 命令行无法编译 Metal shaders（mlx-swift README 明确说明），凡链接 MLX 的产物必须用 xcodebuild 构建：
 
 ```sh
-xcodebuild build -scheme Qwen3TTSApp -configuration Release \
+xcodebuild build -scheme VoiceStudioApp -configuration Release \
   -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath .xcbuild -clonedSourcePackagesDirPath .build \
   -skipPackagePluginValidation -skipMacroValidation
@@ -45,7 +45,7 @@ Release notes 放 `docs/release-notes/<tag>.md`，workflow 自动取用。
 ## 架构（详见 docs/generated/prd.md）
 
 - `Sources/TTSCore` — 库：`InferenceEngine` 协议（文本+音色 → AsyncThrowingStream<AudioChunk>）是全 App 核心契约，运行时细节（MLX/Fake）必须藏在它后面；`StreamingAudioPlayer` 消费同一流。
-- `Sources/Qwen3TTSApp` — SwiftUI 界面层。
+- `Sources/VoiceStudioApp` — SwiftUI 界面层。
 - 推理运行时选型见 `docs/adr/`（spike 记录：docs/generated/spike-inference-runtime.md）。
 
 ## 约定

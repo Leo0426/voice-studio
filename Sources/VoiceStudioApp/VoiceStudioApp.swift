@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @main
-struct Qwen3TTSApp: App {
+struct VoiceStudioApp: App {
     @State private var service = LocalWorkspaceService()
     @State private var account = DesktopAccount()
     @NSApplicationDelegateAdaptor(WorkspaceAppDelegate.self) private var delegate

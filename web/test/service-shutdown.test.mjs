@@ -38,9 +38,9 @@ async function waitForBridge(marker, signal) {
   signal.throwIfAborted();
 }
 
-for (const [quit, path, type, body] of [
-  ['stdin EOF', '/api/transcribe', 'audio/wav', 'fixture-audio'],
-  ['SIGTERM', '/api/qwen/synthesize', 'application/json', JSON.stringify({ text: 'fixture-text' })],
+for (const [quit, path, type, body, bridgeVariable] of [
+  ['stdin EOF', '/api/transcribe', 'audio/wav', 'fixture-audio', 'VOICE_STUDIO_BRIDGE'],
+  ['SIGTERM', '/api/qwen/synthesize', 'application/json', JSON.stringify({ text: 'fixture-text' }), 'QWEN_BRIDGE'],
 ]) {
   test('桌面服务 ' + quit + ' 时结束转换子进程并清理临时音频', { timeout: 13000 }, async t => {
     const dir = await mkdtemp(join(tmpdir(), 'voice-shutdown-test-'));
@@ -48,7 +48,7 @@ for (const [quit, path, type, body] of [
     await writeFile(executable, stub, { mode: 0o700 });
     const child = spawn(process.execPath, [service], { stdio: ['pipe', 'pipe', 'ignore'], env: {
       PATH: dirname(process.execPath) + ':/usr/bin:/bin', HOME: dir, TMPDIR: dir, PORT: '0',
-      VOICE_STUDIO_DESKTOP_CHILD: '1', VOICE_STUDIO_AUTH_DB: database, QWEN_BRIDGE: executable, BRIDGE_MARKER: marker,
+      VOICE_STUDIO_DESKTOP_CHILD: '1', VOICE_STUDIO_AUTH_DB: database, [bridgeVariable]: executable, BRIDGE_MARKER: marker,
     } });
     const exited = once(child, 'exit');
     const lines = createInterface({ input: child.stdout });
